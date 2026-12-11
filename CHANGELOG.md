@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- The listing's description no longer spells out the branch naming.
+
 ## 0.2.0
 
 - Claude Code on a conflict is now your choice: **Resolve rebase conflicts with Claude Code** in Settings asks each time by default (one press on the conflict's **Resolve with Claude Code**), or starts automatically, or never. Before, it started on every conflict.
