@@ -11,6 +11,7 @@ import {
   Heading,
   host,
   IconButton,
+  Input,
   Link,
   List,
   ListItem,
@@ -94,6 +95,11 @@ const placed = atom<Record<string, StackStatus>>('listStatuses', {}, { persist: 
 const olderOpen = atom(false)
 /** The stack's PRs; null while they're on their way. */
 const prs = atom<PrsView | null>(null)
+/** Connect Bitbucket's form: what's typed, whether it's on its way, and why the last try failed. */
+export type BitbucketForm = { email: string; token: string; connecting: boolean; error: string | null }
+const NO_FORM: BitbucketForm = { email: '', token: '', connecting: false, error: null }
+/** The token sits here only while it's typed: Connect clears it before sending, and nothing persists it. */
+const bitbucketForm = atom<BitbucketForm>(NO_FORM)
 /** Every repo's PRs, for a stack in several repos: Close out waits for all of them. Null while on their way. */
 const stackStatus = atom<StackStatus | null>(null)
 /** True while a refresh (stack, then PRs) is on its way. */
@@ -1144,6 +1150,10 @@ export default function Panel() {
       closeOut={read(closeOut)}
       onCloseOut={() => openCloseOut()}
       onForget={() => openCloseOut('forget')}
+      bitbucket={read(bitbucketForm)}
+      onBitbucketField={(field, value) => update(bitbucketForm, (form) => ({ ...form, [field]: value }))}
+      onConnectBitbucket={connectBitbucket}
+      onDisconnectBitbucket={disconnectBitbucket}
       closeOutActions={{
         onBack: backToStack,
         onShowList: showList,
@@ -1197,6 +1207,11 @@ type Actions = {
   onCloseOut?: () => unknown
   /** Every repo's PRs, on a stack in several repos; null while they're on their way. */
   stackStatus?: StackStatus | null
+  /** Connect Bitbucket's form, shown on a Bitbucket stack with no working token. */
+  bitbucket?: BitbucketForm
+  onBitbucketField?: (field: 'email' | 'token', value: string) => unknown
+  onConnectBitbucket?: () => unknown
+  onDisconnectBitbucket?: () => unknown
 }
 
 /** The branches not on their parent yet; all of them when there's no stack to look at. */
@@ -1358,6 +1373,31 @@ function dismissAgent(): void {
 
 async function openExternal(url: string): Promise<void> {
   await host.call('shell.openExternal', { url })
+}
+
+/** Sends the form to the worker, which saves it once Bitbucket takes it; then reads the PRs with it. */
+async function connectBitbucket(): Promise<void> {
+  const { email, token, connecting } = read(bitbucketForm)
+  if (connecting || !email.trim() || !token.trim()) return
+  set(bitbucketForm, { email, token: '', connecting: true, error: null })
+  let error: string | null
+  try {
+    const result = await plugin.request('bitbucket.connect', { email, token })
+    error = result.ok ? null : result.message
+  } catch (failure) {
+    error = message(failure)
+  }
+  update(bitbucketForm, (form) => ({ ...form, connecting: false, error }))
+  if (error === null) await refresh()
+}
+
+async function disconnectBitbucket(): Promise<void> {
+  try {
+    await plugin.request('bitbucket.disconnect')
+  } catch (failure) {
+    update(bitbucketForm, (form) => ({ ...form, error: message(failure) }))
+  }
+  await refresh()
 }
 
 /** Ends Claude Code's session: it waits at its prompt once done, so its terminal stays open otherwise. */
@@ -2321,14 +2361,85 @@ function Pill({ badge }: { badge: TreeBadge }) {
   )
 }
 
-function PrsStatus({ prs }: { prs: PrsView | null }) {
+/** Why the PRs aren't shown, or Connect Bitbucket in its place; and Disconnect while a Bitbucket token is saved. */
+function PrsStatus({ prs, actions }: { prs: PrsView | null; actions: Actions }) {
   // While they load, each card shows a spinner.
-  if (!prs || prs.kind !== 'unavailable') return null
+  if (!prs || prs.kind === 'none') return null
+  const onBitbucket = prs.host === 'Bitbucket'
+  const unread = prs.kind === 'unavailable' ? prs : null
+  const connect = onBitbucket && (unread?.reason === 'signed-out' || unread?.reason === 'rejected')
+  const saved = onBitbucket && unread?.reason !== 'signed-out'
+  if (!unread && !saved) return null
   return (
-    <Text size="xs" tone={prs.reason === 'failed' ? 'danger' : undefined} muted={prs.reason !== 'failed'}>
-      {prUnavailableText(prs)}
-      {prs.message ? ` ${prs.message}` : ''}
-    </Text>
+    <Stack gap="sm">
+      {connect && unread ? (
+        <ConnectBitbucket rejected={unread.reason === 'rejected'} noKeyStore={!!unread.noKeyStore} actions={actions} />
+      ) : (
+        unread && (
+          <Text size="xs" tone={unread.reason === 'failed' ? 'danger' : undefined} muted={unread.reason !== 'failed'}>
+            {prUnavailableText(unread)}
+            {unread.message ? ` ${unread.message}` : ''}
+          </Text>
+        )
+      )}
+      {saved && (
+        <Row justify="end">
+          <Button size="sm" variant="ghost" disabled={actions.bitbucket?.connecting} onPress={actions.onDisconnectBitbucket}>
+            Disconnect Bitbucket
+          </Button>
+        </Row>
+      )}
+    </Stack>
+  )
+}
+
+const TOKEN_PAGE = 'https://id.atlassian.com/manage-profile/security/api-tokens'
+const TOKEN_SCOPES = 'read:account, read:user:bitbucket, read:repository:bitbucket, read:pullrequest:bitbucket, write:pullrequest:bitbucket'
+
+/** The form that saves a Bitbucket email and API token; or, with no key store, why there's none. */
+function ConnectBitbucket({ rejected, noKeyStore, actions }: { rejected: boolean; noKeyStore: boolean; actions: Actions }) {
+  if (noKeyStore) {
+    return (
+      <Callout tone="warning" title="Bitbucket can't be connected here">
+        <Text size="sm">Orca has no key store on this system to keep a token in, so PRs and CI can't be read. Everything git does still works.</Text>
+      </Callout>
+    )
+  }
+  const form = actions.bitbucket ?? NO_FORM
+  const ready = !form.connecting && form.email.trim() !== '' && form.token.trim() !== ''
+  return (
+    <Callout tone={rejected ? 'danger' : 'neutral'} title={rejected ? 'Bitbucket rejected the saved token' : 'Connect Bitbucket to see PRs and CI'}>
+      <Stack gap="sm">
+        <Text size="sm">{rejected ? 'Connect again with a new API token.' : 'Restack, Update and Push work without it.'}</Text>
+        <Input
+          label="Atlassian email"
+          value={form.email}
+          placeholder="you@example.com"
+          disabled={form.connecting}
+          onChange={(value) => actions.onBitbucketField?.('email', value)}
+        />
+        <Input
+          label="API token"
+          type="password"
+          value={form.token}
+          disabled={form.connecting}
+          onChange={(value) => actions.onBitbucketField?.('token', value)}
+          onSubmit={() => actions.onConnectBitbucket?.()}
+        />
+        <Text size="xs" muted>{`Scopes: ${TOKEN_SCOPES}.`}</Text>
+        {form.error && (
+          <Text size="sm" tone="danger">
+            {form.error}
+          </Text>
+        )}
+        <Row justify="between" align="center">
+          <Link onPress={() => openExternal(TOKEN_PAGE)}>Create a token</Link>
+          <Button size="sm" disabled={!ready} onPress={actions.onConnectBitbucket}>
+            {form.connecting ? 'Connecting…' : 'Connect'}
+          </Button>
+        </Row>
+      </Stack>
+    </Callout>
   )
 }
 
@@ -2561,7 +2672,7 @@ function Body({
         onOpenAgent={actions.onOpenAgent}
         actions={actions}
       />
-      <PrsStatus prs={prs} />
+      <PrsStatus prs={prs} actions={actions} />
       {current.defaultBranch === null && (
         <Text size="xs" muted>
           No develop, main or master on origin.

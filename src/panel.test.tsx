@@ -610,7 +610,6 @@ test('PR loading and unavailable states show inside, under the stack', async () 
   await loading.unmount()
 
   for (const [prs, text] of [
-    [{ kind: 'unavailable', reason: 'signed-out', host: 'Bitbucket' }, /Bitbucket isn't connected/],
     [{ kind: 'unavailable', reason: 'cli-missing', host: 'GitHub' }, /gh not found/],
     [{ kind: 'unavailable', reason: 'no-host' }, /not on Bitbucket or GitHub/],
     [{ kind: 'unavailable', reason: 'failed', message: '✗ 401 Unauthorized' }, /401 Unauthorized/]
@@ -634,6 +633,107 @@ test('asks for PRs only when there is a stack', async () => {
 })
 
 const button = (view: Awaited<ReturnType<typeof mount>>, label: RegExp) => view.find({ type: 'Button', text: label })
+
+const TOKEN_PAGE = 'https://id.atlassian.com/manage-profile/security/api-tokens'
+const signedOut: PrsView = { kind: 'unavailable', reason: 'signed-out', host: 'Bitbucket' }
+const connected: PrsView = { kind: 'ok', host: 'Bitbucket', byBranch: { 'PROJ-1_1': prInfo(5, 'develop') } }
+
+/** The panel on a Bitbucket stack whose PRs read as `prs()`, with `extra` requests beside. */
+async function onBitbucket(prs: () => PrsView, extra: Record<string, unknown> = {}) {
+  const host = mockHost({
+    capabilities: ['workspace:read', 'storage:own'],
+    requests: { 'stack.get': () => stack([entry(1)]), 'prs.get': prs, ...extra }
+  })
+  const view = await mount(panel, { host })
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  return view
+}
+
+test('a signed-out Bitbucket stack offers Connect Bitbucket in place of the PR line; connecting reads its PRs', async () => {
+  const sent: unknown[] = []
+  let signedIn = false
+  const view = await onBitbucket(() => (signedIn ? connected : signedOut), {
+    'bitbucket.connect': (input: { email: string; token: string }) => (sent.push(input), (signedIn = true), { ok: true })
+  })
+  const callout = view.find({ type: 'Callout', label: 'Connect Bitbucket to see PRs and CI' })
+  assert.ok(callout, 'the callout, under the cards')
+  assert.ok(drawnAbove(view.find({ testId: 'card:default:develop' }), callout))
+  assert.equal(view.find({ type: 'Text', text: /isn't connected/ }), null, 'no PR line beside it')
+  assert.equal(view.find({ type: 'Input', label: 'API token' })?.props.type, 'password')
+  assert.match(callout!.text, /read:pullrequest:bitbucket/, 'the scopes the token needs')
+  assert.equal(button(view, /^Connect$/)?.disabled, true, 'nothing to send yet')
+
+  await view.type({ type: 'Input', label: 'Atlassian email' }, 'jo@example.com')
+  await view.type({ type: 'Input', label: 'API token' }, 'secret-tok')
+  assert.equal(button(view, /^Connect$/)?.disabled, false)
+  await view.press({ type: 'Button', text: 'Connect' })
+
+  assert.deepEqual(sent, [{ email: 'jo@example.com', token: 'secret-tok' }])
+  assert.equal(view.find({ type: 'Callout', label: /Connect Bitbucket/ }), null, 'the form is gone')
+  assert.match(view.find({ testId: 'card:PROJ-1_1' })?.text ?? '', /#5/, 'the PRs read with the new token')
+  assert.ok(!JSON.stringify([view.persisted, view.host.data()]).includes('secret-tok'), 'the token is kept nowhere in the panel')
+  await view.unmount()
+})
+
+test('a refused Connect keeps the email, clears the token and says why', async () => {
+  const view = await onBitbucket(() => signedOut, {
+    'bitbucket.connect': () => ({ ok: false, message: 'Bitbucket rejected that email and token.' })
+  })
+  await view.type({ type: 'Input', label: 'Atlassian email' }, 'jo@example.com')
+  await view.type({ type: 'Input', label: 'API token' }, 'bad', { submit: true })
+  assert.equal(view.valueOf({ type: 'Input', label: 'Atlassian email' }), 'jo@example.com')
+  assert.equal(view.valueOf({ type: 'Input', label: 'API token' }), '')
+  const why = view.find({ type: 'Text', text: 'Bitbucket rejected that email and token.' })
+  assert.equal(why?.props.tone, 'danger')
+  assert.ok(why!.path.startsWith(view.find({ type: 'Callout', label: /Connect Bitbucket/ })!.path))
+  await view.unmount()
+})
+
+test('a saved token Bitbucket rejects asks to connect again, and offers Disconnect', async () => {
+  const view = await onBitbucket(() => ({ kind: 'unavailable', reason: 'rejected', host: 'Bitbucket', message: 'Bitbucket rejected the saved token.' }))
+  const callout = view.find({ type: 'Callout', label: 'Bitbucket rejected the saved token' })
+  assert.ok(callout)
+  assert.ok(view.find({ type: 'Input', label: 'API token' }))
+  assert.ok(button(view, /^Disconnect Bitbucket$/))
+  await view.unmount()
+})
+
+test('Disconnect Bitbucket removes the token, then shows the form', async () => {
+  let saved = true
+  const view = await onBitbucket(() => (saved ? connected : signedOut), {
+    'bitbucket.disconnect': () => ((saved = false), { ok: true })
+  })
+  assert.equal(view.find({ type: 'Callout', label: /Connect Bitbucket/ }), null)
+  await view.press({ type: 'Button', text: 'Disconnect Bitbucket' })
+  assert.equal(saved, false)
+  assert.ok(view.find({ type: 'Callout', label: 'Connect Bitbucket to see PRs and CI' }))
+  assert.equal(button(view, /^Disconnect Bitbucket$/), null, 'nothing left to disconnect')
+  await view.unmount()
+})
+
+test('with no key store, says Bitbucket cannot be connected here, with no form', async () => {
+  const view = await onBitbucket(() => ({ ...signedOut, noKeyStore: true }) as PrsView)
+  const callout = view.find({ type: 'Callout', label: "Bitbucket can't be connected here" })
+  assert.match(callout?.text ?? '', /no key store/)
+  assert.equal(view.find({ type: 'Input' }), null)
+  await view.unmount()
+})
+
+test("Create a token opens Atlassian's API token page", async () => {
+  const view = await onBitbucket(() => signedOut)
+  await view.press({ type: 'Link', text: 'Create a token' })
+  assert.deepEqual(view.host.callsOf('shell.openExternal'), [{ url: TOKEN_PAGE }])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('a GitHub stack has no Bitbucket actions', async () => {
+  const view = await onBitbucket(() => ({ kind: 'ok', host: 'GitHub', byBranch: {} }))
+  assert.equal(button(view, /Bitbucket/), null)
+  assert.equal(view.find({ type: 'Callout', label: /Bitbucket/ }), null)
+  await view.unmount()
+})
 
 test('Restack is enabled only when a branch above the first is behind', async () => {
   const behind = await mount(() => <panel.PanelView {...viewProps} current={stack([entry(1), entry(2, { behind: 1 })])} />)

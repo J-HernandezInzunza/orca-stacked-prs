@@ -185,6 +185,13 @@ declare module 'orca' {
     'agent.alive': { input: Keyed & { terminalId: string }; output: { alive: boolean; state?: 'working' | 'blocked' | 'waiting' | 'done' } }
     /** Whether the worktree the stack's rebases run in has no rebase in progress and nothing uncommitted. */
     'repo.clean': { input: Keyed; output: { clean: boolean } }
+    /**
+     * Checks an Atlassian email and Bitbucket API token with Bitbucket, and only if it takes them saves
+     * them in the plugin's secrets. The token never comes back to the panel.
+     */
+    'bitbucket.connect': { input: { email: string; token: string }; output: { ok: true } | { ok: false; message: string } }
+    /** Removes the saved Bitbucket credentials. */
+    'bitbucket.disconnect': { output: { ok: true } }
   }
   interface PluginPanelEvents {
     /** One branch's step while Restack or Push runs. */

@@ -35,7 +35,8 @@ export type PrCi = { rollup: 'SUCCESSFUL' | 'INPROGRESS' | 'FAILED' | 'NONE' | '
 /** A PR as a host lists it: PrInfo plus its source branch. */
 export type HostPr = PrInfo & { source: string }
 
-type Failed = { ok: false; message: string }
+/** `rejected`: the host refused the saved credentials, so the person has to connect again. */
+type Failed = { ok: false; message: string; rejected?: true }
 
 /** One repo's PR host, bound to its origin and what reaches it: Bitbucket's API, or the logged-in gh. */
 export type PrHost = {
@@ -54,15 +55,25 @@ export type NoHost =
   | { kind: 'unavailable'; reason: 'cli-missing'; host: 'GitHub' }
   | { kind: 'unavailable'; reason: 'signed-out'; host: 'Bitbucket' }
 
+/**
+ * `rejected`: the host refused the saved credentials. `noKeyStore`, when signed out: Orca has no key store
+ * to keep credentials in, so connecting can't work.
+ */
 export type StackPrs =
-  | { kind: 'ok'; byBranch: Record<string, PrInfo> }
-  | { kind: 'unavailable'; reason: 'no-host' | 'cli-missing' | 'signed-out' | 'failed'; host?: HostName; message?: string }
+  | { kind: 'ok'; byBranch: Record<string, PrInfo>; host?: HostName }
+  | {
+      kind: 'unavailable'
+      reason: 'no-host' | 'cli-missing' | 'signed-out' | 'rejected' | 'failed'
+      host?: HostName
+      message?: string
+      noKeyStore?: true
+    }
 
 /** The key's PRs by branch, from one list call. */
 export async function readStackPrs(host: PrHost, key: string): Promise<StackPrs> {
   const listed = await host.list(key)
-  if (!listed.ok) return { kind: 'unavailable', reason: 'failed', host: host.name, message: listed.message }
-  return { kind: 'ok', byBranch: byBranch(key, listed.prs) }
+  if (!listed.ok) return { kind: 'unavailable', reason: listed.rejected ? 'rejected' : 'failed', host: host.name, message: listed.message }
+  return { kind: 'ok', host: host.name, byBranch: byBranch(key, listed.prs) }
 }
 
 const STATE_RANK: Record<PrState, number> = { OPEN: 0, MERGED: 1, DECLINED: 2 }
