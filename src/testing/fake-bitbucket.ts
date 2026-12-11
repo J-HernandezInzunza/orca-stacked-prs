@@ -28,8 +28,6 @@ type Options = {
   statuses?: Record<string, RawStatus[] | number>
 }
 
-const API = 'https://api.bitbucket.org/2.0'
-
 export function makeFakeBitbucket(prs: RawPr[], { status, pageSize, statuses = {} }: Options = {}): FakeBitbucket {
   const calls: FakeCall[] = []
   const fake: Fetch = async (input, init) => {
@@ -118,4 +116,3 @@ export const ciStatus = (commit: string, state: string, name: string): RawStatus
   commit: { hash: commit }
 })
 
-export { API }
