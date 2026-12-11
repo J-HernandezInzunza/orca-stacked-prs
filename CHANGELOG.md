@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Claude Code on a conflict is now your choice: **Resolve rebase conflicts with Claude Code** in Settings asks each time by default (one press on the conflict), or starts automatically, or never. It's offered only when Claude Code is installed, and the terminal runs the `claude` that was found.
+
 ## 0.1.0
 
 First release.

@@ -638,6 +638,10 @@ const runAction = (action: Exclude<ActionName, 'retarget' | 'fix'>) =>
       : { action, result: await plugin.request(action === 'restack' ? 'stack.restack' : 'stack.update', shownTarget()) }
   )
 
+/** Starts Claude Code on the conflict the last Restack or Update hit: the worker redoes it from git and hands it over. */
+const resolveConflict = (action: 'restack' | 'update') =>
+  runFor(action, async () => ({ action, result: await plugin.request('agent.resolve', { ...shownTarget(), action }) }))
+
 /** Push after it warned that the default branch moved: you chose to push onto the old base. */
 const pushAnyway = () =>
   runFor('push', async () => ({ action: 'push', result: await plugin.request('stack.push', { ...shownTarget(), anyway: true }) }))
@@ -1162,6 +1166,7 @@ export default function Panel() {
       onClaim={setClaim}
       onRefresh={refreshAndCheck}
       onRestack={() => runAction('restack')}
+      onResolveConflict={resolveConflict}
       onPush={push}
       pushAsked={read(pushAsked)}
       onConfirmPush={confirmPush}
@@ -1219,6 +1224,8 @@ type Actions = {
   onConfirmPush?: () => unknown
   onCancelPush?: () => unknown
   onRestack: () => unknown
+  /** Hands the last Restack's or Update's conflict to Claude Code, when the setting asks first. */
+  onResolveConflict?: (action: 'restack' | 'update') => unknown
   onPush: () => unknown
   /** Pushes without checking whether the default branch moved; offered once Push has warned. */
   onPushAnyway?: () => unknown
@@ -1840,6 +1847,8 @@ export function PanelView({
             onPushOverwrite={actions.onPushOverwrite}
             onFix={actions.onFix}
             onRestack={actions.onRestack}
+            onResolveConflict={actions.onResolveConflict}
+            idle={isIdle(actions)}
           />
           {/* After a failed read there's nothing on its way: the error says so, no spinner. */}
           {(current || !readError) && <Body current={current} prs={prs} progress={progress} actions={actions} />}
@@ -2060,7 +2069,9 @@ function OutcomeCallout({
   onPushAnyway,
   onPushOverwrite,
   onFix,
-  onRestack
+  onRestack,
+  onResolveConflict,
+  idle = true
 }: {
   outcome: Outcome | null
   defaultBranch: string | null
@@ -2072,6 +2083,9 @@ function OutcomeCallout({
   onPushOverwrite?: () => unknown
   onFix?: (branch: string, fix: Fix) => unknown
   onRestack?: () => unknown
+  onResolveConflict?: (action: 'restack' | 'update') => unknown
+  /** Nothing else is running, so a button here can start something. */
+  idle?: boolean
 }) {
   if (!outcome) return null
   if (outcome.action === 'fix') {
@@ -2203,12 +2217,20 @@ function OutcomeCallout({
   if (result.kind === 'conflict') {
     // Handed to Claude Code: its own callout says what's happening.
     if (result.agent) return null
+    const missing = result.claude === 'missing' ? ' Install Claude Code and it can resolve conflicts like this one.' : ''
+    const failed = result.agentError ? ` Couldn't start Claude Code: ${result.agentError}` : ''
     return (
       <ResultCallout onDismiss={onDismiss} tone="danger" title="Conflict">
-        <Text size="sm">
-          The rebase hit a conflict and was aborted; nothing changed.
-          {result.agentError ? ` Couldn't start Claude Code: ${result.agentError}` : ''}
-        </Text>
+        <Stack gap="sm">
+          <Text size="sm">{`The rebase hit a conflict and was aborted; nothing changed.${failed}${missing}`}</Text>
+          {result.claude === 'available' && (
+            <Row>
+              <Button size="sm" icon="bot" disabled={!idle} onPress={() => onResolveConflict?.(updating ? 'update' : 'restack')}>
+                Resolve with Claude Code
+              </Button>
+            </Row>
+          )}
+        </Stack>
       </ResultCallout>
     )
   }

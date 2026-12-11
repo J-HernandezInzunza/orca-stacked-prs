@@ -198,6 +198,11 @@ declare module 'orca' {
     'agent.close': { input: { terminalId: string }; output: { closed: boolean } }
     /** Whether the agent's terminal still exists in the workspace the stack's rebases run in, with Orca's state for it when Orca has one. */
     'agent.alive': { input: Keyed & { terminalId: string }; output: { alive: boolean; state?: 'working' | 'blocked' | 'waiting' | 'done' } }
+    /**
+     * Starts Claude Code on a conflict the person agreed to hand it: redoes `action` (Restack or Update),
+     * which reproduces the conflict from git, and hands that to Claude Code.
+     */
+    'agent.resolve': { input: Keyed & { action: 'restack' | 'update' }; output: RestackResult }
     /** Whether the worktree the stack's rebases run in has no rebase in progress and nothing uncommitted. */
     'repo.clean': { input: Keyed; output: { clean: boolean } }
     /**

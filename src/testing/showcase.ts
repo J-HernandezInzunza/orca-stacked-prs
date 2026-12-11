@@ -10,7 +10,8 @@ import type { StackEntry } from '../stack'
 
 type Ci = 'SUCCESSFUL' | 'INPROGRESS' | 'FAILED'
 type Pr = { id: number; state: PrState; ci?: Ci; draft?: boolean }
-type Branch = { n: number; ahead: number; behind?: number; pushed?: boolean; pr?: Pr }
+/** `conflicts`: its restack conflicts, so it's the branch Claude Code resolves in the Claude Code images. */
+type Branch = { n: number; ahead: number; behind?: number; pushed?: boolean; pr?: Pr; conflicts?: boolean }
 type Part = { repo: string; branches: Branch[]; workspaces: number }
 type ShowStack = { key: string; parts: Part[]; authors: StackAuthors; daysAgo: number }
 
@@ -64,7 +65,7 @@ export const STACKS: ShowStack[] = [
         branches: [
           { n: 1, ahead: 3, pr: { id: 301, state: 'OPEN', ci: 'SUCCESSFUL' } },
           { n: 2, ahead: 2, pr: { id: 302, state: 'OPEN', ci: 'INPROGRESS' } },
-          { n: 3, ahead: 1, behind: 1, pr: { id: 303, state: 'OPEN', ci: 'FAILED', draft: true } }
+          { n: 3, ahead: 1, behind: 1, conflicts: true, pr: { id: 303, state: 'OPEN', ci: 'FAILED', draft: true } }
         ]
       }
     ]
@@ -101,10 +102,12 @@ const stackOf = (key: string) => STACKS.find((s) => s.key === key)
 const homePart = (stack: ShowStack) => stack.parts.at(-1)!
 const partIn = (stack: ShowStack, repo?: string) => stack.parts.find((p) => p.repo === repo) ?? homePart(stack)
 
-function entries(stack: ShowStack, part: Part): StackEntry[] {
+function entries(stack: ShowStack, part: Part, moment: Moment): StackEntry[] {
   return part.branches.map((b, i): StackEntry => {
     const merged = b.pr?.state === 'MERGED'
     const below = part.branches[i - 1]
+    // Once Claude Code has resolved it, the branch sits on its parent, rebased here and not pushed.
+    const resolved = b.conflicts && moment.claude === 'finished'
     return {
       branch: branchName(stack.key, b.n),
       position: b.n,
@@ -113,9 +116,9 @@ function entries(stack: ShowStack, part: Part): StackEntry[] {
       local: true,
       onOrigin: b.pushed !== false,
       ahead: b.ahead,
-      behind: b.behind ?? 0,
+      behind: resolved ? 0 : (b.behind ?? 0),
       worktree: null,
-      needsPush: b.pushed === false,
+      needsPush: b.pushed === false || !!resolved,
       originOnly: [],
       mergedInto: null,
       inDefault: merged,
@@ -142,8 +145,11 @@ function prInfo(stack: ShowStack, part: Part, b: Branch): PrInfo | null {
   }
 }
 
-/** Whether Bitbucket is connected on this machine yet (gh always is), and whether the Atlassian page is open. */
-type Moment = { bitbucket: boolean; atlassian: boolean }
+/**
+ * Whether Bitbucket is connected on this machine yet (gh always is), whether the Atlassian page is open,
+ * and where Claude Code is with the focused stack's conflict, if it's been started.
+ */
+type Moment = { bitbucket: boolean; atlassian: boolean; claude?: 'working' | 'finished' }
 
 function prs(stack: ShowStack, part: Part, moment: Moment): PrsView {
   const host = HOSTS[part.repo]
@@ -179,8 +185,8 @@ function status(stack: ShowStack, moment: Moment): StackStatus {
   return { kind: 'ok', open: sum('open'), merged: sum('merged'), declined: sum('declined'), none: sum('none'), host: HOSTS[stack.parts[0].repo], repos }
 }
 
-function view(stack: ShowStack, part: Part, now: number): StackView {
-  const list = entries(stack, part)
+function view(stack: ShowStack, part: Part, now: number, moment: Moment): StackView {
+  const list = entries(stack, part, moment)
   return {
     kind: 'stack',
     key: stack.key,
@@ -213,12 +219,28 @@ function summary(stack: ShowStack, focus: string | null, now: number): StackSumm
   }
 }
 
+/** The workspace the focused stack is checked out in, for the scenarios that need one. */
+const WORKSPACE = 'ws-1'
+
+/** Claude Code as the panel keeps it: started on the branches whose restack conflicted, in the stack's repo. */
+function agentRecord(stack: ShowStack, claude: 'working' | 'finished') {
+  const part = homePart(stack)
+  const branches = part.branches.filter((b) => b.conflicts).map((b) => branchName(stack.key, b.n))
+  return { terminalId: 'claude-1', branches, state: claude, repo: part.repo }
+}
+
+/** Orca telling the panel which workspace is shown: the one the stack's top branch is checked out in. */
+function focusEvent(stack: ShowStack) {
+  const top = homePart(stack).branches.at(-1)!
+  return { event: 'workspace.changed' as const, payload: { context: { workspaceId: WORKSPACE, branch: branchName(stack.key, top.n), displayName: stack.key, terminals: [] } } }
+}
+
 /**
  * This machine with the workspace on `focus`'s stack focused, or with none on a stack (the list). Bitbucket
  * is connected unless `bitbucket` is false: the listing's main images show nothing to fix.
  */
-export function showcase(focus: string | null, { bitbucket = true, atlassian = false }: Partial<Moment> = {}): CheckScenario {
-  const moment = { bitbucket, atlassian }
+export function showcase(focus: string | null, { bitbucket = true, atlassian = false, claude }: Partial<Moment> = {}): CheckScenario {
+  const moment = { bitbucket, atlassian, claude }
   const now = Date.now()
   const known = (key: string) => {
     const stack = stackOf(key)
@@ -228,14 +250,16 @@ export function showcase(focus: string | null, { bitbucket = true, atlassian = f
   return {
     capabilities: ['workspace:read', 'storage:own'],
     // The Jira team is set either way; the page itself is open only in its own images.
-    storage: { jiraTeam: 'acme' },
+    storage: { jiraTeam: 'acme', ...(claude && focus && { agents: { [WORKSPACE]: agentRecord(known(focus), claude) } }) },
     ...(atlassian && { persisted: { plugin: { atlassianOpen: true } } }),
+    // Claude Code is kept by the workspace that started it, so the panel needs to know which is shown.
+    ...(claude && focus && { events: [focusEvent(known(focus))] }),
     requests: {
       'stack.get': (input: { key?: string; repo?: string } | null) => {
         const key = input?.key ?? focus
         if (!key) return { kind: 'standalone', branch: 'develop' }
         const stack = known(key)
-        return view(stack, partIn(stack, input?.repo), now)
+        return view(stack, partIn(stack, input?.repo), now, moment)
       },
       'stacks.list': () => ({ stacks: STACKS.map((s) => summary(s, focus, now)), unmatched: [] }),
       'stacks.status': ({ key }: { key: string }) => status(known(key), moment),
@@ -243,7 +267,12 @@ export function showcase(focus: string | null, { bitbucket = true, atlassian = f
       'prs.get': ({ key, repo }: { key: string; repo?: string }) => {
         const stack = known(key)
         return prs(stack, partIn(stack, repo), moment)
-      }
+      },
+      // A workspace's first look fetches from origin; here there's nothing new.
+      'stack.fetch': { ok: true },
+      // Claude Code's terminal is still open; Orca says whether it's working or done.
+      'agent.alive': { alive: true, state: claude === 'finished' ? 'done' : 'working' },
+      'repo.clean': { clean: claude === 'finished' }
     }
   }
 }

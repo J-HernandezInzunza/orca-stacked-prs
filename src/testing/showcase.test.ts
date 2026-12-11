@@ -103,3 +103,26 @@ test("the Atlassian page's images agree with the machine: its Bitbucket state is
   }
   assert.equal(showcase(null).persisted, undefined, 'other images open on the stacks')
 })
+
+test("Claude Code's moments: resolving APP-51_3's conflict, then done with it on its parent and waiting for a push", () => {
+  for (const claude of ['working', 'finished'] as const) {
+    const scenario = showcase('APP-51', { claude })
+    const record = (scenario.storage?.agents as Record<string, { state: string; branches: string[] }> | undefined)?.['ws-1']
+    assert.equal(record?.state, claude, 'the panel restores Claude Code from storage')
+    assert.deepEqual(record?.branches, ['APP-51_3'], 'the branch whose restack conflicted')
+    assert.deepEqual(
+      scenario.events?.map((e) => e.event),
+      ['workspace.changed'],
+      'focused on the workspace that started it'
+    )
+    const requests = scenario.requests as Record<string, (input?: unknown) => unknown>
+    const view = requests['stack.get']({}) as Extract<StackView, { kind: 'stack' }>
+    const top = view.entries.find((e) => e.branch === 'APP-51_3')!
+    if (claude === 'working') assert.equal(top.behind, 1, 'still behind while it works')
+    else assert.deepEqual([top.behind, top.needsPush], [0, true], 'on its parent, not pushed: Claude Code never pushes')
+    const answer = requests['agent.alive'] as unknown
+    const alive = (typeof answer === 'function' ? answer() : answer) as { alive: boolean; state: string }
+    assert.equal(alive.state, claude === 'working' ? 'working' : 'done')
+  }
+  assert.equal(showcase('APP-51').storage?.agents, undefined, 'no Claude Code in the other images')
+})

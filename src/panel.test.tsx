@@ -1936,6 +1936,60 @@ function agentPanel(
   return { host, calls }
 }
 
+const { agent: _started, ...conflictAborted } = conflictHandedOff as Extract<RestackResult, { kind: 'conflict' }>
+const conflictAsked: RestackResult = { ...conflictAborted, claude: 'available' }
+
+test('a conflict Claude Code could resolve offers it with one press, and only starts it then', async () => {
+  const asked: unknown[] = []
+  const view = await mount(panel, {
+    host: mockHost({
+      capabilities: ['workspace:read', 'storage:own', 'agent:read', 'workspace:write'],
+      requests: {
+        'stack.get': () => stack([entry(1), entry(2, { behind: 1 })]),
+        'prs.get': () => noPrs,
+        'stack.restack': () => conflictAsked,
+        'agent.resolve': (input: unknown) => (asked.push(input), conflictHandedOff),
+        'agent.alive': () => ({ alive: true }),
+        'repo.clean': () => ({ clean: true })
+      }
+    })
+  })
+  await view.press({ type: 'Button', text: /^Restack/ })
+  const callout = view.find({ type: 'Callout', label: 'Conflict' })
+  assert.match(callout?.text ?? '', /aborted; nothing changed/)
+  const resolve = button(view, /^Resolve with Claude Code$/)
+  assert.ok(resolve?.path.startsWith(callout!.path), 'the offer sits in the conflict callout')
+  assert.deepEqual(asked, [], 'nothing started yet')
+  await view.press(resolve!)
+  assert.deepEqual(asked, [{ key: 'PROJ-1', repo: 'back', action: 'restack' }])
+  assert.ok(view.find({ type: 'Callout', label: /Claude Code is resolving/ }), 'then the hand-off, as when it starts on its own')
+  await view.unmount()
+})
+
+test("without Claude Code installed, a conflict says it could resolve it once it's there; set to never, it says nothing of it", async () => {
+  for (const [claude, text] of [
+    ['missing', /Install Claude Code/],
+    ['off', null]
+  ] as const) {
+    const view = await mount(panel, {
+      host: mockHost({
+        capabilities: ['workspace:read', 'storage:own'],
+        requests: {
+          'stack.get': () => stack([entry(1), entry(2, { behind: 1 })]),
+          'prs.get': () => noPrs,
+          'stack.restack': () => ({ ...conflictAsked, claude })
+        }
+      })
+    })
+    await view.press({ type: 'Button', text: /^Restack/ })
+    const callout = view.find({ type: 'Callout', label: 'Conflict' })?.text ?? ''
+    if (text) assert.match(callout, text)
+    else assert.ok(!/Claude Code/.test(callout), claude)
+    assert.equal(button(view, /Resolve with Claude Code/), null, claude)
+    await view.unmount()
+  }
+})
+
 /** Mounts with git checked every few ms, as if Orca had dropped Claude Code's turn end. */
 async function mountPolling(host: ReturnType<typeof agentPanel>['host']) {
   panel.timing.agentPollMs = 10

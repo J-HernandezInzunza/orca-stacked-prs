@@ -39,6 +39,7 @@ Then open **Stacked PRs** in the right sidebar.
 In **Settings → Stacked PRs**:
 
 - **Your other git emails:** emails you've also committed under, so your stacks are told from colleagues' (see [Stacks that aren't yours](#stacks-that-arent-yours)).
+- **Resolve rebase conflicts with Claude Code:** Ask each time (default), Automatically or Never (see [Restack or Update from develop](#restack-or-update-from-develop)).
 - **Mark and remove workspaces through Orca's CLI (experimental)**, off by default. Orca's plugin API can't mark a workspace Completed or remove it yet, so with this on, Close out runs the `orca` CLI to do both. It goes around the plugin API and can break after an Orca update; turning it on is your consent to that. Off, Close out still moves workspaces off their branches and deletes the branches.
 
 Bitbucket and Jira are set on the panel's **Atlassian** page (the plug icon on the list), since Orca's settings can't hold a token or show whether it works.
@@ -77,11 +78,13 @@ On a stack that isn't yours (not mine, or shared and unclaimed), nothing permane
 
 It reads no PRs, marks nothing Completed, and never touches origin's branches or the PRs. The worker refuses it on a stack with your commits.
 
-The worker runs `git` in the workspace's folder. Reading the stack never fetches; Fetch, Update, Push and the merged-PR fixes (Keep, Undo, Take origin's, Fold) do, and they rewrite or push branches. Close out deletes merged branches and marks workspaces Completed, and removes them when you tick it. It also reads the stack's PRs, can retarget one, and starts Claude Code in a terminal to resolve a rebase conflict.
+The worker runs `git` in the workspace's folder. Reading the stack never fetches; Fetch, Update, Push and the merged-PR fixes (Keep, Undo, Take origin's, Fold) do, and they rewrite or push branches. Close out deletes merged branches and marks workspaces Completed, and removes them when you tick it. It also reads the stack's PRs, can retarget one, and starts Claude Code in a terminal to resolve a rebase conflict when you let it.
 
 ## Restack or Update from develop
 
 Both rebase each branch above the lowest one onto its parent, moving only its own commits, so a fix on any branch reaches the ones above it. Update also fetches and moves the lowest branch onto `origin/develop`. Neither loses commits: a conflict aborts and puts every branch back, and nothing is pushed until Push.
+
+When a rebase conflicts and [Claude Code](https://claude.com/claude-code) is installed, the conflict offers **Resolve with Claude Code**: it opens a terminal in that workspace and starts Claude Code on the same rebases, told to resolve them and never push or force anything. The panel follows it, and once it's done says to check the branches, then Push. **Resolve rebase conflicts with Claude Code** in Settings makes it ask each time (the default), start automatically, or never.
 
 - **Restack** to ship just your fix: only the branches above it get rewritten, so the other PRs stay quiet.
 - **Update from develop** to also catch up with develop, or when Push says develop moved. Every branch is rewritten and force-pushed, and conflicts with the new develop commits can come up.

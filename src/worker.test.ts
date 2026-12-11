@@ -854,9 +854,19 @@ function conflictingStack() {
   f.git('checkout', '-q', 'PROJ-1_2')
 }
 
-const agentHost = (created: unknown) =>
+/** A stand-in `claude` first on PATH, so the worker finds Claude Code without the real one; its path. */
+function fakeClaudeOnPath(): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'stacked-prs-claude-')))
+  writeFileSync(join(dir, 'claude'), '#!/bin/sh\nexit 0\n')
+  chmodSync(join(dir, 'claude'), 0o755)
+  process.env.PATH = `${dir}:${savedPath}`
+  return join(dir, 'claude')
+}
+
+const agentHost = (created: unknown, conflicts?: 'ask' | 'auto' | 'never') =>
   mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own', 'terminal:send', 'agent:read', 'workspace:write'],
+    ...(conflicts && { settings: { conflicts } }),
     results: {
       'workspace.readContext': context,
       'workspace.list': { workspaces: [row()], truncated: false },
@@ -864,9 +874,10 @@ const agentHost = (created: unknown) =>
     }
   })
 
-test('a conflict starts Claude Code in a new terminal of the workspace, with the prompt on its command line', async () => {
+test('set to start automatically, a conflict starts Claude Code in a new terminal of the workspace, with the prompt on its command line', async () => {
   conflictingStack()
-  const host = agentHost({ terminalId: 'term-9' })
+  const claude = fakeClaudeOnPath()
+  const host = agentHost({ terminalId: 'term-9' }, 'auto')
   const worker = await mountWorker(main, { host })
   const result = await worker.request('stack.restack', { key: 'PROJ-1' })
   assert.equal(result.kind, 'conflict')
@@ -875,7 +886,7 @@ test('a conflict starts Claude Code in a new terminal of the workspace, with the
   const [params] = host.callsOf('terminal.create') as { workspaceId: string; title: string; command: string }[]
   assert.equal(params.workspaceId, 'ws-1')
   assert.match(params.title, /Claude Code/)
-  assert.match(params.command, /^claude '/)
+  assert.ok(params.command.startsWith(`'${claude}' '`), 'the claude the worker found, so the terminal needs no PATH of its own')
   for (const part of [/1\. git rebase --onto PROJ-1_1 [0-9a-f]{40} PROJ-1_2/, /git checkout PROJ-1_2/, /never push/i, /ask/i]) {
     assert.match(params.command, part)
   }
@@ -887,8 +898,10 @@ test('a conflict starts Claude Code in a new terminal of the workspace, with the
 
 test('if Claude Code cannot start, the conflict is reported with why', async () => {
   conflictingStack()
+  fakeClaudeOnPath()
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own', 'workspace:write', 'agent:read'],
+    settings: { conflicts: 'auto' },
     results: { 'workspace.readContext': context, 'workspace.list': { workspaces: [row()], truncated: false } }
   })
   const worker = await mountWorker(main, { host })
@@ -896,6 +909,36 @@ test('if Claude Code cannot start, the conflict is reported with why', async () 
   assert.equal(result.kind, 'conflict')
   assert.equal(result.kind === 'conflict' && result.agent, undefined)
   assert.match(result.kind === 'conflict' ? result.agentError ?? '' : '', /.+/)
+  await worker.deactivate()
+})
+
+test('by default a conflict only offers Claude Code; agent.resolve, once asked, redoes the rebase and starts it', async () => {
+  conflictingStack()
+  fakeClaudeOnPath()
+  const host = agentHost({ terminalId: 'term-9' })
+  const worker = await mountWorker(main, { host })
+  const result = await worker.request('stack.restack', { key: 'PROJ-1' })
+  assert.equal(result.kind, 'conflict')
+  assert.equal(result.kind === 'conflict' && result.claude, 'available')
+  assert.equal(result.kind === 'conflict' && result.agent, undefined)
+  assert.deepEqual(host.callsOf('terminal.create'), [], 'nothing started without a yes')
+  assert.equal(f.git('rev-parse', '--abbrev-ref', 'HEAD'), 'PROJ-1_2', 'aborted: the repo is as it was')
+
+  const resolved = await worker.request('agent.resolve', { key: 'PROJ-1', action: 'restack' })
+  assert.deepEqual(resolved.kind === 'conflict' && resolved.agent, { terminalId: 'term-9', branches: ['PROJ-1_2'] })
+  const [params] = host.callsOf('terminal.create') as { command: string }[]
+  assert.match(params.command, /1\. git rebase --onto PROJ-1_1 [0-9a-f]{40} PROJ-1_2/, 'the plan re-derived from git, not taken from the panel')
+  await worker.deactivate()
+})
+
+test('set to never, a conflict offers nothing', async () => {
+  conflictingStack()
+  fakeClaudeOnPath()
+  const host = agentHost({ terminalId: 'term-9' }, 'never')
+  const worker = await mountWorker(main, { host })
+  const result = await worker.request('stack.restack', { key: 'PROJ-1' })
+  assert.equal(result.kind === 'conflict' && result.claude, 'off')
+  assert.deepEqual(host.callsOf('terminal.create'), [])
   await worker.deactivate()
 })
 
