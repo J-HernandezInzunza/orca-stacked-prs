@@ -33,7 +33,7 @@ import {
 } from 'orca'
 import type { DeleteResult } from './cleanup'
 import type { BranchPlan } from './closeout'
-import { CloseOutView, type CloseOutActions, type CloseOutState } from './closeout-panel'
+import { CheckList, CloseOutView, type CloseOutActions, type CloseOutState } from './closeout-panel'
 import {
   closable,
   closeOutWait,
@@ -105,7 +105,15 @@ const bitbucketForm = atom<BitbucketForm>(NO_FORM)
  * The Atlassian page, open in place of the stack or the list: the Bitbucket account as Bitbucket last
  * answered (null while it's asked), and whether Replace token opened the form. Null while it's closed.
  */
-export type AtlassianPageState = { status: BitbucketStatus | null; replacing: boolean; error?: string }
+export type AtlassianPageState = {
+  status: BitbucketStatus | null
+  replacing: boolean
+  error?: string
+  /** Connect's or Disconnect's steps while they run, in place of the account. */
+  steps?: CheckStep[]
+  /** What the last Disconnect did, above the form it brought back. */
+  notice?: string
+}
 const atlassianPage = atom<AtlassianPageState | null>(null)
 /** The Jira Cloud team ticket links go to (`<team>.atlassian.net`); '' for no links. The worker reads it from storage. */
 const savedJiraTeam = atom('jiraTeam', '', { persist: 'storage' })
@@ -205,6 +213,10 @@ export const timing = {
   checkHoldMs: 500,
   rowSpinMs: 250,
   foldDelayMs: 400,
+  /** Connect's check and Disconnect's removal spin at least this long, so a fast answer doesn't flash past. */
+  connectSpinMs: 700,
+  /** How long their last step holds at ✓ or ! before the page shows the result. */
+  connectHoldMs: 500,
   ciPollMs: 30_000
 }
 
@@ -1406,29 +1418,60 @@ async function openExternal(url: string): Promise<void> {
   await host.call('shell.openExternal', { url })
 }
 
-/** Sends the form to the worker, which saves it once Bitbucket takes it; then reads the PRs with it. */
+/** Shows Connect's or Disconnect's steps on the Atlassian page in place of the account; undefined puts the account back. */
+const showSteps = (steps: CheckStep[] | undefined) => update(atlassianPage, (page) => page && { ...page, steps })
+
+/** Connect's two steps. The worker does both in one request; the second is paced so each reads as it happens. */
+const connectSteps = (check: CheckStep['state'], save: CheckStep['state'], why?: string): CheckStep[] => [
+  { id: 'check', label: 'Check the token with Bitbucket', state: check, ...(why && { message: why }) },
+  { id: 'save', label: "Save it in Orca's encrypted secrets", state: save }
+]
+
+/**
+ * Sends the form to the worker, which saves it once Bitbucket takes it. The form steps aside for the
+ * steps, each spinning a moment at least, then the page shows Connected, or the form again with why.
+ */
 async function connectBitbucket(): Promise<void> {
   const { email, token, connecting } = read(bitbucketForm)
   if (connecting || !email.trim() || !token.trim()) return
   set(bitbucketForm, { email, token: '', connecting: true, error: null })
-  let error: string | null
-  try {
-    const result = await plugin.request('bitbucket.connect', { email, token })
-    error = result.ok ? null : result.message
-  } catch (failure) {
-    error = message(failure)
+  showSteps(connectSteps('running', 'waiting'))
+  const [error] = await Promise.all([
+    plugin.request('bitbucket.connect', { email, token }).then(
+      (result) => (result.ok ? null : result.message),
+      (failure) => message(failure)
+    ),
+    pause(timing.connectSpinMs)
+  ])
+  if (error === null) {
+    showSteps(connectSteps('done', 'running'))
+    await pause(timing.rowSpinMs)
+    showSteps(connectSteps('done', 'done'))
+  } else {
+    showSteps(connectSteps('failed', 'waiting', error))
   }
+  await pause(timing.connectHoldMs)
   update(bitbucketForm, (form) => ({ ...form, connecting: false, error }))
   if (error === null) await readBitbucketStatus()
+  else showSteps(undefined)
 }
 
+/** Removes the saved token, as a step, then says so above the form it brings back. */
 async function disconnectBitbucket(): Promise<void> {
-  try {
-    await plugin.request('bitbucket.disconnect')
-  } catch (failure) {
-    update(bitbucketForm, (form) => ({ ...form, error: message(failure) }))
-  }
+  const step = (state: CheckStep['state'], why?: string): CheckStep[] => [{ id: 'remove', label: 'Remove the saved token', state, ...(why && { message: why }) }]
+  showSteps(step('running'))
+  const [failed] = await Promise.all([
+    plugin.request('bitbucket.disconnect').then(
+      () => null,
+      (failure) => message(failure)
+    ),
+    pause(timing.connectSpinMs)
+  ])
+  showSteps(step(failed ? 'failed' : 'done', failed ?? undefined))
+  await pause(timing.connectHoldMs)
   await readBitbucketStatus()
+  if (failed) update(bitbucketForm, (form) => ({ ...form, error: failed }))
+  else update(atlassianPage, (page) => page && { ...page, notice: "The saved token was removed from Orca's secrets. Connect again any time below." })
 }
 
 /** Opens the Atlassian page and asks Bitbucket where the account stands. */
@@ -2541,13 +2584,19 @@ function AtlassianPage({ page, actions }: { page: AtlassianPageState; actions: A
             {page.error}
           </Text>
         )}
-        {!status && !page.error && <Spinner label="Checking Bitbucket" />}
-        {status && <BitbucketAccount status={status} replacing={page.replacing} actions={actions} />}
+        {page.notice && (
+          <Callout tone="neutral" title="Disconnected">
+            <Text size="sm">{page.notice}</Text>
+          </Callout>
+        )}
+        {page.steps && <CheckList steps={page.steps} />}
+        {!page.steps && !status && !page.error && <Spinner label="Checking Bitbucket" />}
+        {!page.steps && status && <BitbucketAccount status={status} replacing={page.replacing} actions={actions} />}
       </Stack>
       <JiraSection jira={jira} actions={actions} />
       <Row justify="end">
-        <Button size="sm" disabled={!changed || form.connecting} onPress={actions.onSaveAtlassian}>
-          {form.connecting ? 'Saving…' : 'Save'}
+        <Button size="sm" disabled={!changed || !!page.steps} onPress={actions.onSaveAtlassian}>
+          {page.steps?.[0]?.id === 'check' ? 'Saving…' : 'Save'}
         </Button>
       </Row>
     </Stack>

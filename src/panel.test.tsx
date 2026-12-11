@@ -11,7 +11,7 @@ import type { StackEntry } from './stack'
 import * as panel from './panel'
 
 // Close out paces its check and run so each step visibly runs; most tests don't wait for that.
-Object.assign(panel.timing, { checkSpinMs: 0, checkGapMs: 0, checkHoldMs: 0, rowSpinMs: 0, foldDelayMs: 0 })
+Object.assign(panel.timing, { checkSpinMs: 0, checkGapMs: 0, checkHoldMs: 0, rowSpinMs: 0, foldDelayMs: 0, connectSpinMs: 0, connectHoldMs: 0 })
 
 const entry = (position: number, overrides: Partial<StackEntry> = {}): StackEntry => ({
   branch: `PROJ-1_${position}`,
@@ -814,6 +814,63 @@ test('one Save on the Atlassian page sets the Jira team and connects Bitbucket; 
   await view.type({ type: 'Input', label: 'API token' }, '', { submit: true })
   assert.deepEqual(sent.at(-1), { email: 'jo@example.com', token: 'good' }, 'Enter in a field saves too')
   assert.ok(view.find({ type: 'Callout', label: 'Connected' }))
+  await view.unmount()
+})
+
+test('Save shows the connection as steps while Bitbucket checks it, then Connected; the form waits out of the way', async () => {
+  const held = deferred<{ ok: true } | { ok: false; message: string }>()
+  let connected = false
+  const view = await onList(() => (connected ? { state: 'connected', email: 'jo@example.com' } : { state: 'signed-out' }), {
+    'bitbucket.connect': () => held.promise
+  })
+  await view.press({ type: 'IconButton', label: 'Atlassian' })
+  await view.type({ type: 'Input', label: 'Atlassian email' }, 'jo@example.com')
+  await view.type({ type: 'Input', label: 'API token' }, 'tok')
+  const saving = view.press({ type: 'Button', text: 'Save' })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(view.find({ type: 'Input', label: 'API token' }), null, 'the form steps aside while it runs')
+  assert.ok(view.find({ type: 'Text', text: 'Check the token with Bitbucket' }), 'first step')
+  assert.ok(view.find({ type: 'Text', text: "Save it in Orca's encrypted secrets" }), 'second step, waiting')
+  assert.equal(button(view, /^Saving/)?.disabled, true)
+  connected = true
+  held.resolve({ ok: true })
+  await saving
+  assert.ok(view.find({ type: 'Callout', label: 'Connected' }))
+  assert.equal(view.find({ type: 'Text', text: 'Check the token with Bitbucket' }), null, 'the steps give way to the result')
+  await view.unmount()
+})
+
+test("a refused token marks the check step, then brings the form back with Bitbucket's reason", async () => {
+  const view = await onList(() => ({ state: 'signed-out' }), {
+    'bitbucket.connect': () => ({ ok: false, message: 'Bitbucket rejected that email and token.' })
+  })
+  await view.press({ type: 'IconButton', label: 'Atlassian' })
+  await view.type({ type: 'Input', label: 'Atlassian email' }, 'jo@example.com')
+  await view.type({ type: 'Input', label: 'API token' }, 'bad')
+  await view.press({ type: 'Button', text: 'Save' })
+  assert.ok(view.find({ type: 'Input', label: 'API token' }), 'the form is back')
+  assert.equal(view.find({ type: 'Text', text: 'Bitbucket rejected that email and token.' })?.props.tone, 'danger')
+  assert.equal(view.find({ type: 'Text', text: 'Check the token with Bitbucket' }), null)
+  await view.unmount()
+})
+
+test('Disconnect shows its step, then says it disconnected above the form it brings back', async () => {
+  const held = deferred<{ ok: true }>()
+  let saved = true
+  const view = await onList(() => (saved ? { state: 'connected', email: 'jo@example.com' } : { state: 'signed-out' }), {
+    'bitbucket.disconnect': () => held.promise
+  })
+  await view.press({ type: 'IconButton', label: 'Atlassian' })
+  const disconnecting = view.press({ type: 'Button', text: 'Disconnect' })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.ok(view.find({ type: 'Text', text: 'Remove the saved token' }))
+  assert.equal(view.find({ type: 'Input', label: 'Atlassian email' }), null, 'no form until it has gone')
+  saved = false
+  held.resolve({ ok: true })
+  await disconnecting
+  const notice = view.find({ type: 'Callout', label: 'Disconnected' })
+  assert.match(notice?.text ?? '', /removed/)
+  assert.ok(drawnAbove(notice, view.find({ type: 'Input', label: 'Atlassian email' })), 'the reason the form is back, above it')
   await view.unmount()
 })
 
