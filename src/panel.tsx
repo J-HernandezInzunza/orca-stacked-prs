@@ -51,7 +51,7 @@ import {
 } from './closeout-view'
 import { parseStackBranch } from './names'
 import type { CliResult } from './orca-cli'
-import { KNOWN_HOSTS, type HostName } from './pr-host'
+import { KNOWN_HOSTS } from './pr-host'
 import type { CheckStep, CloseOutCheck, Fix, PrsView, RetargetResult, StackStatus, StackSummary, StackView } from './protocol'
 import type { FixResult, ProgressEvent, PushResult, RestackResult } from './restack'
 import type { StackEntry } from './stack'
@@ -973,16 +973,11 @@ const NONE_TEXT = {
   'not-a-repo': { title: 'Not a Git repository', description: 'This workspace has no Git branch to read.' }
 } as const
 
-/** What each host's PRs need installed, when it isn't. */
-const CLI_MISSING_TEXT: Record<HostName, string> = {
-  Bitbucket: 'PRs: atlassian-toolkit not found (set ATLASSIAN_BIN_DIR or install the skill).',
-  GitHub: 'PRs: gh not found (install the GitHub CLI and run gh auth login).'
-}
-
 /** Why the PRs aren't shown, as the line under the cards. */
 function prUnavailableText(prs: Extract<PrsView, { kind: 'unavailable' }>): string {
   if (prs.reason === 'no-host') return `PRs: this repo's origin is not on ${KNOWN_HOSTS}.`
-  if (prs.reason === 'cli-missing' && prs.host) return CLI_MISSING_TEXT[prs.host]
+  if (prs.reason === 'cli-missing') return 'PRs: gh not found (install the GitHub CLI and run gh auth login).'
+  if (prs.reason === 'signed-out') return `PRs: Bitbucket isn't connected.`
   return prs.host ? `PRs: ${prs.host} lookup failed.` : 'PRs: lookup failed.'
 }
 

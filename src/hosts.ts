@@ -1,27 +1,27 @@
-// Which PR host a repo's origin is on, with that host's CLI found. Worker only: hosts reach their CLIs
-// through Node.
+// Which PR host a repo's origin is on, and whether it can be reached: Bitbucket once connected, GitHub
+// through an installed gh. Worker only.
 import { existsSync } from 'node:fs'
-import { bitbucketHost, findToolkit, parseBitbucketRemote } from './bitbucket'
+import { bitbucketHost, parseBitbucketRemote, type BitbucketAuth, type Fetch } from './bitbucket'
 import { findGh, githubHost, parseGitHubRemote } from './github'
 import type { NoHost, PrHost } from './pr-host'
-import { runFile, runNode } from './run'
+import { runFile } from './run'
 import type { Git } from './stack'
 
-/** The PR host origin is on, with its CLI found; or why there's none. `exists` finds gh, for tests. */
+/** The PR host origin is on, ready to ask; or why there's none. `exists` finds gh and `fetcher` reaches Bitbucket, for tests. */
 export async function prHost(
   git: Git,
   path: string,
   env: Record<string, string | undefined>,
-  home: string,
-  exists: (path: string) => boolean = existsSync
+  bitbucketAuth: BitbucketAuth | null,
+  exists: (path: string) => boolean = existsSync,
+  fetcher: Fetch = fetch
 ): Promise<PrHost | NoHost> {
   const origin = await git(path, ['remote', 'get-url', 'origin'])
   const url = origin.code === 0 ? origin.stdout : ''
 
   const bitbucket = parseBitbucketRemote(url)
   if (bitbucket) {
-    const bin = findToolkit(env, home)
-    return bin ? bitbucketHost(runNode, bin, bitbucket) : { kind: 'unavailable', reason: 'cli-missing', host: 'Bitbucket' }
+    return bitbucketAuth ? bitbucketHost(fetcher, bitbucketAuth, bitbucket) : { kind: 'unavailable', reason: 'signed-out', host: 'Bitbucket' }
   }
   const github = parseGitHubRemote(url)
   if (github) {

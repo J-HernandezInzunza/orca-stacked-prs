@@ -1,4 +1,4 @@
-// Running the CLIs the worker shells out to: atlassian-toolkit's .mjs scripts, and executables like `gh` and `orca`.
+// Running the executables the worker shells out to, like `gh` and `orca`.
 import { execFile } from 'node:child_process'
 
 export type Runner = (file: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>
@@ -10,9 +10,6 @@ const run = (file: string, args: string[]): ReturnType<Runner> =>
       resolve({ code, stdout: stdout.trim(), stderr: stderr.trim() })
     })
   })
-
-/** Runs a .mjs with the Node that runs this worker. */
-export const runNode: Runner = (file, args) => run(process.execPath, [file, ...args])
 
 /** Runs an executable directly. */
 export const runFile: Runner = run

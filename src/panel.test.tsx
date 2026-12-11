@@ -610,7 +610,8 @@ test('PR loading and unavailable states show inside, under the stack', async () 
   await loading.unmount()
 
   for (const [prs, text] of [
-    [{ kind: 'unavailable', reason: 'cli-missing', host: 'Bitbucket' }, /atlassian-toolkit/],
+    [{ kind: 'unavailable', reason: 'signed-out', host: 'Bitbucket' }, /Bitbucket isn't connected/],
+    [{ kind: 'unavailable', reason: 'cli-missing', host: 'GitHub' }, /gh not found/],
     [{ kind: 'unavailable', reason: 'no-host' }, /not on Bitbucket or GitHub/],
     [{ kind: 'unavailable', reason: 'failed', message: '✗ 401 Unauthorized' }, /401 Unauthorized/]
   ] as const) {

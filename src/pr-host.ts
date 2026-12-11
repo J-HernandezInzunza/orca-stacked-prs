@@ -1,6 +1,6 @@
 // The PR model the rest of the plugin reads, whatever host the PRs come from, and the rules that pick a
-// stack's PRs out of what a host lists. Each host's module (bitbucket.ts) only translates its CLI into
-// these shapes; hosts.ts picks the host. No Node imports: the panel reads this too.
+// stack's PRs out of what a host lists. Each host's module (bitbucket.ts, github.ts) only translates its
+// API or CLI into these shapes; hosts.ts picks the host. No Node imports: the panel reads this too.
 import { parseStackBranch } from './names'
 
 export type HostName = 'Bitbucket' | 'GitHub'
@@ -37,7 +37,7 @@ export type HostPr = PrInfo & { source: string }
 
 type Failed = { ok: false; message: string }
 
-/** One repo's PR host, bound to its origin and the logged-in CLI that reaches it. */
+/** One repo's PR host, bound to its origin and what reaches it: Bitbucket's API, or the logged-in gh. */
 export type PrHost = {
   name: HostName
   /** PRs whose source branch starts with `<key>_`, every state, newest first. May include other keys' branches. */
@@ -48,12 +48,15 @@ export type PrHost = {
   retarget(id: number, destination: string): Promise<{ ok: true; destination: string } | Failed>
 }
 
-/** Why a repo has no host to ask: origin isn't on one it knows, or that host's CLI isn't installed. */
-export type NoHost = { kind: 'unavailable'; reason: 'no-host' } | { kind: 'unavailable'; reason: 'cli-missing'; host: HostName }
+/** Why a repo has no host to ask: origin isn't on one it knows, gh isn't installed, or Bitbucket isn't connected. */
+export type NoHost =
+  | { kind: 'unavailable'; reason: 'no-host' }
+  | { kind: 'unavailable'; reason: 'cli-missing'; host: 'GitHub' }
+  | { kind: 'unavailable'; reason: 'signed-out'; host: 'Bitbucket' }
 
 export type StackPrs =
   | { kind: 'ok'; byBranch: Record<string, PrInfo> }
-  | { kind: 'unavailable'; reason: 'no-host' | 'cli-missing' | 'failed'; host?: HostName; message?: string }
+  | { kind: 'unavailable'; reason: 'no-host' | 'cli-missing' | 'signed-out' | 'failed'; host?: HostName; message?: string }
 
 /** The key's PRs by branch, from one list call. */
 export async function readStackPrs(host: PrHost, key: string): Promise<StackPrs> {

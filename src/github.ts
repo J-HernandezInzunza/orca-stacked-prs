@@ -69,14 +69,14 @@ export function githubHost(run: Runner, bin: string, { owner, repo }: Remote): P
             draft: pr.isDraft === true,
             destination: String(pr.baseRefName ?? ''),
             sourceCommit: typeof pr.headRefOid === 'string' && pr.headRefOid ? pr.headRefOid : null,
-            // Like the toolkit, CI only for open PRs.
+            // CI only for open PRs, as on Bitbucket.
             ci: state === 'OPEN' ? readChecks(pr.statusCheckRollup) : null,
             host: 'GitHub',
             source: String(pr.headRefName ?? ''),
             updatedAt: String(pr.updatedAt ?? '')
           }
         })
-        // Newest first, as byBranch expects (the toolkit's order on Bitbucket); gh's search order isn't that.
+        // Newest first, as byBranch expects (Bitbucket's order); gh's search order isn't that.
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         .map(({ updatedAt, ...pr }) => pr)
       return { ok: true, prs }

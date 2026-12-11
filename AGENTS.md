@@ -51,9 +51,9 @@ Note the status before you change it, and restore it when you're done. Only touc
 
 ## PR hosts
 
-`hosts.ts` picks the host from origin's URL: bitbucket.org goes through atlassian-toolkit's `bitbucket.mjs`, github.com through `gh`. Each adapter (`bitbucket.ts`, `github.ts`) only translates its CLI into `pr-host.ts`'s shapes; the rules (which PR stands for a branch, each host's words) live in `pr-host.ts`, which has no Node imports because the panel reads it too. Adding a host is one adapter, one branch in `prHost`, and an entry in each `Record<HostName, …>` table, which the compiler points at.
+`hosts.ts` picks the host from origin's URL: bitbucket.org goes through Bitbucket Cloud's REST API with the credentials in the plugin's secrets (`bitbucket`: `{ email, token }`), github.com through `gh`. Each adapter (`bitbucket.ts`, `github.ts`) only translates its API or CLI into `pr-host.ts`'s shapes; the rules (which PR stands for a branch, each host's words) live in `pr-host.ts`, which has no Node imports because the panel reads it too. Adding a host is one adapter, one branch in `prHost`, and an entry in each `Record<HostName, …>` table, which the compiler points at.
 
-Tests never call the real `gh`. `findGh` falls back to `/opt/homebrew/bin/gh` and `/usr/local/bin/gh`, so a worker test that sets a github.com remote without a fake would reach the user's logged-in `gh`. In `worker.test.ts`, set one only through `onGitHub`, which puts `testing/fake-gh.ts` first on `PATH` before the remote changes. Unit tests give `findGh` and `prHost` a stand-in `exists`.
+Tests never reach Bitbucket or call the real `gh`. Worker tests swap `globalThis.fetch` for `testing/fake-bitbucket.ts` (`useBitbucket`), and their `mockHost` carries Bitbucket credentials unless a test's `secrets` override them. Tests never call the real `gh`. `findGh` falls back to `/opt/homebrew/bin/gh` and `/usr/local/bin/gh`, so a worker test that sets a github.com remote without a fake would reach the user's logged-in `gh`. In `worker.test.ts`, set one only through `onGitHub`, which puts `testing/fake-gh.ts` first on `PATH` before the remote changes. Unit tests give `findGh` and `prHost` a stand-in `exists`.
 
 ## Git limits that shape cleanup
 
