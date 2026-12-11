@@ -99,7 +99,7 @@ const prs = atom<PrsView | null>(null)
 /** Connect Bitbucket's form: what's typed, whether it's on its way, and why the last try failed. */
 export type BitbucketForm = { email: string; token: string; connecting: boolean; error: string | null }
 const NO_FORM: BitbucketForm = { email: '', token: '', connecting: false, error: null }
-/** The token sits here only while it's typed: Connect clears it before sending, and nothing persists it. */
+/** The token sits here only while it's typed: Save clears it before sending, and nothing persists it. */
 const bitbucketForm = atom<BitbucketForm>(NO_FORM)
 /**
  * The Atlassian page, open in place of the stack or the list: the Bitbucket account as Bitbucket last
@@ -1168,12 +1168,11 @@ export default function Panel() {
       onForget={() => openCloseOut('forget')}
       bitbucket={read(bitbucketForm)}
       onBitbucketField={(field, value) => update(bitbucketForm, (form) => ({ ...form, [field]: value }))}
-      onConnectBitbucket={connectBitbucket}
       onDisconnectBitbucket={disconnectBitbucket}
       atlassianPage={read(atlassianPage)}
       jira={{ team: read(savedJiraTeam), ...read(jiraDraft) }}
       onJiraField={(draft) => update(jiraDraft, (field) => ({ ...field, draft }))}
-      onSaveJira={saveJiraTeam}
+      onSaveAtlassian={saveAtlassian}
       onOpenAtlassian={openAtlassian}
       onCloseAtlassian={closeAtlassian}
       onReplaceToken={() => update(atlassianPage, (page) => page && { ...page, replacing: true })}
@@ -1233,14 +1232,14 @@ type Actions = {
   /** Connect Bitbucket's form, on the Bitbucket page. */
   bitbucket?: BitbucketForm
   onBitbucketField?: (field: 'email' | 'token', value: string) => unknown
-  onConnectBitbucket?: () => unknown
   onDisconnectBitbucket?: () => unknown
   /** The Atlassian page, when it's open; it takes the place of the stack or the list. */
   atlassianPage?: AtlassianPageState | null
   /** The Jira field on the Atlassian page. */
   jira?: JiraField
   onJiraField?: (draft: string) => unknown
-  onSaveJira?: () => unknown
+  /** The Atlassian page's one Save: the Jira team, and Bitbucket's form when it's open. */
+  onSaveAtlassian?: () => unknown
   onOpenAtlassian?: () => unknown
   onCloseAtlassian?: () => unknown
   onReplaceToken?: () => unknown
@@ -1461,6 +1460,26 @@ function saveJiraTeam(): void {
   }
   set(savedJiraTeam, team)
   set(jiraDraft, { draft: null, error: null })
+}
+
+/** Whether the page shows Bitbucket's form: nothing saved yet, a token Bitbucket refused, or Replace token. */
+const bitbucketFormOpen = (page: AtlassianPageState | null) =>
+  !!page && (page.replacing || page.status?.state === 'signed-out' || page.status?.state === 'rejected')
+
+/**
+ * The Atlassian page's one Save: the Jira team when it changed (local, at once), then Bitbucket's email and
+ * token when its form is open and filled in (checked with Bitbucket first). Each section says what failed.
+ */
+async function saveAtlassian(): Promise<void> {
+  if (read(jiraDraft).draft !== null) saveJiraTeam()
+  if (!bitbucketFormOpen(read(atlassianPage))) return
+  const { email, token, connecting } = read(bitbucketForm)
+  if (connecting || (!email.trim() && !token.trim())) return
+  if (!email.trim() || !token.trim()) {
+    update(bitbucketForm, (form) => ({ ...form, error: 'Enter both your Atlassian email and an API token to connect Bitbucket.' }))
+    return
+  }
+  await connectBitbucket()
 }
 
 /** Back to what was on screen, read again: connecting or disconnecting changes what its PRs say, and the Jira team its link. */
@@ -2500,6 +2519,10 @@ const TOKEN_SCOPES = 'read:account, read:user:bitbucket, read:repository:bitbuck
 /** The Atlassian page: the Bitbucket connection, checked with Bitbucket, and the Jira Cloud team ticket links go to. */
 function AtlassianPage({ page, actions }: { page: AtlassianPageState; actions: Actions }) {
   const { status } = page
+  const jira = actions.jira ?? { team: '', draft: null, error: null }
+  const form = actions.bitbucket ?? NO_FORM
+  // Save waits for something to save: a Jira edit, or anything typed into Bitbucket's open form.
+  const changed = jira.draft !== null || (bitbucketFormOpen(page) && (form.email.trim() !== '' || form.token.trim() !== ''))
   return (
     <Stack gap="md">
       <Row>
@@ -2521,7 +2544,12 @@ function AtlassianPage({ page, actions }: { page: AtlassianPageState; actions: A
         {!status && !page.error && <Spinner label="Checking Bitbucket" />}
         {status && <BitbucketAccount status={status} replacing={page.replacing} actions={actions} />}
       </Stack>
-      <JiraSection jira={actions.jira ?? { team: '', draft: null, error: null }} actions={actions} />
+      <JiraSection jira={jira} actions={actions} />
+      <Row justify="end">
+        <Button size="sm" disabled={!changed || form.connecting} onPress={actions.onSaveAtlassian}>
+          {form.connecting ? 'Saving…' : 'Save'}
+        </Button>
+      </Row>
     </Stack>
   )
 }
@@ -2531,24 +2559,22 @@ function JiraSection({ jira, actions }: { jira: JiraField; actions: Actions }) {
   return (
     <Stack gap="sm">
       <Heading level={3}>Jira</Heading>
-      <Row gap="xs" align="center">
-        <Box grow shrink minWidth={0}>
+      {/* A team name is short: the field stays narrow, with its fixed suffix beside it. */}
+      <Box direction="row" align="center" gap="sm">
+        <Box grow shrink minWidth={0} maxWidth={180}>
           <Input
             label="Jira team"
             labelHidden
             value={jira.draft ?? jira.team}
             placeholder="your-team"
             onChange={(value) => actions.onJiraField?.(value)}
-            onSubmit={() => actions.onSaveJira?.()}
+            onSubmit={() => actions.onSaveAtlassian?.()}
           />
         </Box>
         <Text size="sm" muted>
           .atlassian.net
         </Text>
-        <Button size="sm" variant="outline" disabled={jira.draft === null} onPress={actions.onSaveJira}>
-          Save
-        </Button>
-      </Row>
+      </Box>
       {jira.error ? (
         <Text size="sm" tone="danger">
           {jira.error}
@@ -2608,10 +2634,9 @@ function BitbucketAccount({ status, replacing, actions }: { status: BitbucketSta
   )
 }
 
-/** The email and token fields: the token clears as Connect sends it, and the worker saves both only once Bitbucket takes them. */
+/** The email and token fields: the token clears as Save sends it, and the worker saves both only once Bitbucket takes them. */
 function ConnectForm({ actions }: { actions: Actions }) {
   const form = actions.bitbucket ?? NO_FORM
-  const ready = !form.connecting && form.email.trim() !== '' && form.token.trim() !== ''
   return (
     <Stack gap="sm">
       <Input
@@ -2620,6 +2645,7 @@ function ConnectForm({ actions }: { actions: Actions }) {
         placeholder="you@example.com"
         disabled={form.connecting}
         onChange={(value) => actions.onBitbucketField?.('email', value)}
+        onSubmit={() => actions.onSaveAtlassian?.()}
       />
       <Input
         label="API token"
@@ -2627,7 +2653,7 @@ function ConnectForm({ actions }: { actions: Actions }) {
         value={form.token}
         disabled={form.connecting}
         onChange={(value) => actions.onBitbucketField?.('token', value)}
-        onSubmit={() => actions.onConnectBitbucket?.()}
+        onSubmit={() => actions.onSaveAtlassian?.()}
       />
       <Text size="xs" muted>{`Scopes: ${TOKEN_SCOPES}.`}</Text>
       {form.error && (
@@ -2635,12 +2661,9 @@ function ConnectForm({ actions }: { actions: Actions }) {
           {form.error}
         </Text>
       )}
-      <Row justify="between" align="center">
+      <Row>
         <Button size="sm" variant="ghost" icon="open-external" tooltip="Atlassian's API token page" onPress={() => openExternal(TOKEN_PAGE)}>
           Create a token
-        </Button>
-        <Button size="sm" disabled={!ready} onPress={actions.onConnectBitbucket}>
-          {form.connecting ? 'Connecting…' : 'Connect'}
         </Button>
       </Row>
     </Stack>

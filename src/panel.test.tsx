@@ -691,15 +691,16 @@ test('Connect opens the Atlassian page; connecting there saves, says so, and Bac
     { 'bitbucket.connect': (input: { email: string; token: string }) => (sent.push(input), (signedIn = true), { ok: true }) }
   )
   await view.press({ type: 'Button', text: 'Connect' })
-  assert.ok(page(view), 'the Bitbucket page')
+  assert.ok(page(view), 'the Atlassian page')
   assert.equal(view.find({ testId: 'card:PROJ-1_1' }), null, 'in place of the stack')
   assert.equal(view.find({ type: 'Input', label: 'API token' })?.props.type, 'password')
   assert.match(view.find({ type: 'Text', text: /read:pullrequest:bitbucket/ })?.text ?? '', /write:pullrequest:bitbucket/, 'the scopes the token needs')
-  assert.equal(button(view, /^Connect$/)?.disabled, true, 'nothing to send yet')
+  assert.equal(button(view, /^Save$/)?.disabled, true, 'nothing to save yet')
+  assert.equal(button(view, /^Connect$/), null, 'one Save for the whole page')
 
   await view.type({ type: 'Input', label: 'Atlassian email' }, 'jo@example.com')
   await view.type({ type: 'Input', label: 'API token' }, 'secret-tok')
-  await view.press({ type: 'Button', text: 'Connect' })
+  await view.press({ type: 'Button', text: 'Save' })
   assert.deepEqual(sent, [{ email: 'jo@example.com', token: 'secret-tok' }])
   assert.match(view.find({ type: 'Callout', label: 'Connected' })?.text ?? '', /jo@example\.com.*A token is saved/)
   assert.equal(view.find({ type: 'Input', label: 'API token' }), null, 'the form is gone once connected')
@@ -791,6 +792,42 @@ test('with no key store, the stack says Bitbucket cannot be connected here, and 
   assert.match(list.find({ type: 'Callout', label: "Bitbucket can't be connected here" })?.text ?? '', /no key store/)
   assert.equal(list.find({ type: 'Input', label: 'API token' }), null)
   await list.unmount()
+})
+
+test('one Save on the Atlassian page sets the Jira team and connects Bitbucket; a refusal from Bitbucket still keeps the Jira team', async () => {
+  const sent: unknown[] = []
+  let accept = false
+  const view = await onList(() => (accept && sent.length ? { state: 'connected', email: 'jo@example.com' } : { state: 'signed-out' }), {
+    'bitbucket.connect': (input: { email: string; token: string }) => (sent.push(input), accept ? { ok: true } : { ok: false, message: 'Bitbucket rejected that email and token.' })
+  })
+  await view.press({ type: 'IconButton', label: 'Atlassian' })
+  await view.type({ type: 'Input', label: 'Jira team' }, 'acme')
+  await view.type({ type: 'Input', label: 'Atlassian email' }, 'jo@example.com')
+  await view.type({ type: 'Input', label: 'API token' }, 'bad')
+  await view.press({ type: 'Button', text: 'Save' })
+  assert.equal(view.host.data().storage.jiraTeam, 'acme', 'Jira saved')
+  assert.equal(view.find({ type: 'Text', text: 'Bitbucket rejected that email and token.' })?.props.tone, 'danger', "and Bitbucket's refusal shown")
+  assert.ok(drawnAbove(view.find({ type: 'Text', text: 'Bitbucket rejected that email and token.' }), view.find({ type: 'Heading', text: 'Jira' })), 'in the Bitbucket section')
+
+  await view.type({ type: 'Input', label: 'API token' }, 'good')
+  accept = true
+  await view.type({ type: 'Input', label: 'API token' }, '', { submit: true })
+  assert.deepEqual(sent.at(-1), { email: 'jo@example.com', token: 'good' }, 'Enter in a field saves too')
+  assert.ok(view.find({ type: 'Callout', label: 'Connected' }))
+  await view.unmount()
+})
+
+test('an email with no token says both are needed, and saves the rest', async () => {
+  const sent: unknown[] = []
+  const view = await onList(() => ({ state: 'signed-out' }), { 'bitbucket.connect': (input: unknown) => (sent.push(input), { ok: true }) })
+  await view.press({ type: 'IconButton', label: 'Atlassian' })
+  await view.type({ type: 'Input', label: 'Atlassian email' }, 'jo@example.com')
+  await view.type({ type: 'Input', label: 'Jira team' }, 'acme')
+  await view.press({ type: 'Button', text: 'Save' })
+  assert.deepEqual(sent, [], 'nothing sent to Bitbucket')
+  assert.equal(view.host.data().storage.jiraTeam, 'acme')
+  assert.equal(view.find({ type: 'Text', text: /Enter both your Atlassian email and an API token/ })?.props.tone, 'danger')
+  await view.unmount()
 })
 
 test('the Atlassian page sets the Jira Cloud team ticket links go to: only the part before .atlassian.net is typed', async () => {
