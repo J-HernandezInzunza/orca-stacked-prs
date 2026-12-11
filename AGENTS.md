@@ -66,7 +66,7 @@ Tests never reach Bitbucket or call the real `gh`. Worker tests swap `globalThis
 - `src/cleanup.ts` deletes a local branch only at the tip the review showed (`git branch -D`, which refuses a checked-out branch), and an origin branch with a lease on that tip (`git push --force-with-lease=refs/heads/<b>:<sha> origin :refs/heads/<b>`). Before an origin delete the worker asks the PR host for open PRs into the branch (Bitbucket's pull request list by destination, or `gh pr list --base <b>`) and keeps it if there are any.
 - A copy is in its PR when its tip is the PR's source commit or behind it, or when `git cherry origin/<default> <tip>` lists no `+` (every change landed under some commit). Delete anyway (`closeout.delete` with `anyway`) only takes a local copy the re-check still keeps as `not-in-pr`, at the tip shown; never origin's.
 - The worker never trusts the panel's plan for a delete: `closeout.delete` re-reads the repo and its PRs and applies `planCloseOut` again. Keep it that way; the panel's copy can be minutes old.
-- Branches with destructive tests run against throwaway repos (`src/testing/fixture.ts`). This repo's own stack branches (`<key>_<n>`, local and on origin) are kept as test data: read them, don't delete them.
+- Branches with destructive tests run against throwaway repos (`src/testing/fixture.ts`). This repo's own stack branches are deleted once merged, so nothing should depend on them; anything that needs a stack builds one in a throwaway repo.
 
 ## Releases and listing images
 
