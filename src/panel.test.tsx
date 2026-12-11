@@ -2448,26 +2448,26 @@ test('Push on your own stack, or a shared one claimed as yours, pushes at once',
 
 test("a stack in two repos gets a line per repo on its card, each with its own pills; the key row keeps only ready to close out", async () => {
   const twoRepoSummary = summary('APP-67', {
-    repos: ['catalog-sync', 'merchant-dashboard-frontend'],
+    repos: ['catalog', 'dashboard'],
     perRepo: [
-      { repo: 'catalog-sync', branches: 1, unpushed: 0, workspaces: 1 },
-      { repo: 'merchant-dashboard-frontend', branches: 4, unpushed: 4, workspaces: 1 }
+      { repo: 'catalog', branches: 1, unpushed: 0, workspaces: 1 },
+      { repo: 'dashboard', branches: 4, unpushed: 4, workspaces: 1 }
     ]
   })
   const status = counted({
     open: 1,
     none: 4,
     repos: [
-      { repo: 'catalog-sync', kind: 'ok', open: 1, merged: 0, declined: 0, none: 0 },
-      { repo: 'merchant-dashboard-frontend', kind: 'ok', open: 0, merged: 0, declined: 0, none: 4 }
+      { repo: 'catalog', kind: 'ok', open: 1, merged: 0, declined: 0, none: 0 },
+      { repo: 'dashboard', kind: 'ok', open: 0, merged: 0, declined: 0, none: 4 }
     ]
   })
   const { view } = await showList({ kind: 'standalone', branch: 'develop' }, [twoRepoSummary], { 'APP-67': status })
   // Each line is the repo's name and counts, then its pills: the keyed line's two Boxes.
   const line = (repo: string) => view.findAll({ type: 'Box' }).filter((b) => b.path.includes(`repoline:${repo}/`)).map((b) => b.text)
-  assert.deepEqual(line('catalog-sync'), ['catalog-sync 1 branch', '1 open'])
-  assert.deepEqual(line('merchant-dashboard-frontend'), ['merchant-dashboard-frontend 4 branches · 4 not pushed', '4 without PRs'])
-  const name = view.find({ type: 'Text', text: 'merchant-dashboard-frontend' })
+  assert.deepEqual(line('catalog'), ['catalog 1 branch', '1 open'])
+  assert.deepEqual(line('dashboard'), ['dashboard 4 branches · 4 not pushed', '4 without PRs'])
+  const name = view.find({ type: 'Text', text: 'dashboard' })
   assert.equal(name?.props.truncate, true)
   assert.equal(view.find({ type: 'Text', text: ' · 4 not pushed' })?.props.tone, 'warning')
   const badges = view.findAll({ type: 'Badge' })
@@ -2478,8 +2478,8 @@ test("a stack in two repos gets a line per repo on its card, each with its own p
   const done = counted({
     merged: 5,
     repos: [
-      { repo: 'catalog-sync', kind: 'ok', open: 0, merged: 1, declined: 0, none: 0 },
-      { repo: 'merchant-dashboard-frontend', kind: 'ok', open: 0, merged: 4, declined: 0, none: 0 }
+      { repo: 'catalog', kind: 'ok', open: 0, merged: 1, declined: 0, none: 0 },
+      { repo: 'dashboard', kind: 'ok', open: 0, merged: 4, declined: 0, none: 0 }
     ]
   })
   const ready = await showList({ kind: 'standalone', branch: 'develop' }, [twoRepoSummary], { 'APP-67': done })

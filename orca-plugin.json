@@ -1,9 +1,39 @@
 {
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "id": "stacked-prs",
   "name": "Stacked PRs",
   "version": "0.1.0",
-  "description": "Shows the focused workspace's stacked branches (<KEY>_1, _2, ...) and how each sits on its parent.",
+  "description": "Stacked branches (<KEY>_1, _2, ...) in Orca's sidebar: each branch on its parent, with its PR and CI from GitHub or Bitbucket. Restack, update from develop, push with a lease, and close out a stack once it's merged.",
+  "author": {
+    "name": "Jose Hernandez Inzunza"
+  },
+  "repository": "https://github.com/J-HernandezInzunza/orca-stacked-prs",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Stacked PRs in the dark theme: the list of stacks beside one stack's branches with their PRs and CI."
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshot-light.png",
+      "alt": "The list of stacks grouped by whose they are, beside a three-branch stack with open PRs, CI passed, running and failed, and one branch behind.",
+      "caption": "Every stack, and one stack's branches with their PRs and CI",
+      "theme": "light"
+    },
+    {
+      "path": "assets/screenshot-dark.png",
+      "alt": "The same list of stacks and three-branch stack in the dark theme.",
+      "caption": "Every stack, and one stack's branches with their PRs and CI",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshot-repos.png",
+      "alt": "A stack split across two repos with a tab per repo, beside the Connect Bitbucket form with its email and API token fields.",
+      "caption": "A ticket across repos, and connecting Bitbucket"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.259"
   },

@@ -1,0 +1,233 @@
+// Makes the listing's images in assets/ (what orca-plugin.json lists) from the real panel on the
+// invented scenarios in src/panel.check.ts. Run it after a UI change, before tagging a release:
+//
+//   npm run shots                       # Orca's window must be minimized (orca plugin shot needs it)
+//   npm run shots -- --chrome /path/to/chrome
+//   npm run shots -- --stage-only       # restage the last panel shots, e.g. after editing the copy
+//
+// 1. `orca plugin shot . --scenario <name> --theme <light|dark>` draws each panel as Orca does, into
+//    .orca/shots/listing/ (git ignores .orca/).
+// 2. Each image is an HTML page staging those shots on a background with a line or two of copy,
+//    rendered by a locally installed Chrome, Chromium or Edge in headless mode. Nothing is downloaded.
+//
+// Panel shots are at 1x (CSS pixels), so the staged images are 1600×1000 at 1x: upscaling to the
+// listing's 2560×1600 would only blur the panels.
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const PANELS = join(ROOT, '.orca', 'shots', 'listing')
+const OUT = join(ROOT, 'assets')
+const STAGE = { width: 1600, height: 1000 }
+
+const arg = (name) => {
+  const at = process.argv.indexOf(name)
+  return at > 0 ? process.argv[at + 1] : undefined
+}
+
+/** Each panel the images use: a check scenario in a theme. */
+const PANEL_SHOTS = [
+  ['list', 'light'],
+  ['list', 'dark'],
+  ['stack-prs', 'light'],
+  ['stack-prs', 'dark'],
+  ['two-repos', 'light'],
+  ['connect-bitbucket', 'light']
+]
+
+/** Each image: its file, its theme, its copy, and the panels it stages. Alt text and captions live in orca-plugin.json. */
+const IMAGES = [
+  {
+    file: 'cover.png',
+    theme: 'dark',
+    icon: true,
+    title: 'Stacked PRs',
+    lede: "Stacked branches in Orca's sidebar, with every PR and build beside them.",
+    points: ['Restack, update from develop and push the whole stack', 'PRs and CI from GitHub or Bitbucket', 'Close out a merged stack in one pass'],
+    panels: ['list-dark', 'stack-prs-dark']
+  },
+  {
+    file: 'screenshot-light.png',
+    theme: 'light',
+    title: 'Stacked PRs',
+    lede: 'Every stack on this machine, sorted by whose it is.',
+    body: 'Each stack shows its branches with their PRs and CI. Restack after a fix, update from develop, push with a lease.',
+    panels: ['list-light', 'stack-prs-light']
+  },
+  {
+    file: 'screenshot-dark.png',
+    theme: 'dark',
+    title: 'Stacked PRs',
+    lede: 'Every stack on this machine, sorted by whose it is.',
+    body: 'Each stack shows its branches with their PRs and CI. Restack after a fix, update from develop, push with a lease.',
+    panels: ['list-dark', 'stack-prs-dark']
+  },
+  {
+    file: 'screenshot-repos.png',
+    theme: 'light',
+    title: 'Across repos and hosts',
+    lede: 'A ticket split across repos is one stack, with a tab per repo.',
+    body: "Bitbucket connects once with an API token, checked with Bitbucket before it's saved. GitHub goes through gh.",
+    panels: ['two-repos-light', 'connect-bitbucket-light']
+  }
+]
+
+/** The icon: three stacked branches, joined bottom to top. */
+const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#23262e"/><stop offset="1" stop-color="#14161b"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <path d="M152 136 V376" stroke="#4b5060" stroke-width="16" stroke-linecap="round"/>
+  <rect x="128" y="104" width="264" height="64" rx="20" fill="#8b7cf6"/>
+  <rect x="128" y="224" width="264" height="64" rx="20" fill="#4c8dff"/>
+  <rect x="128" y="344" width="264" height="64" rx="20" fill="#3fb977"/>
+  <circle cx="168" cy="136" r="14" fill="#14161b"/>
+  <circle cx="168" cy="256" r="14" fill="#14161b"/>
+  <circle cx="168" cy="376" r="14" fill="#14161b"/>
+</svg>`
+
+const THEMES = {
+  light: { ink: '#16181d', soft: '#4d525e', background: '#ebebee', frame: '0 18px 50px rgb(20 22 30 / 0.16), 0 0 0 1px rgb(20 22 30 / 0.08)' },
+  dark: {
+    ink: '#ececf1',
+    soft: '#a6a9b3',
+    background:
+      'radial-gradient(900px 600px at 78% 40%, rgb(76 141 255 / 0.16), transparent 70%), radial-gradient(700px 500px at 10% 90%, rgb(63 185 119 / 0.08), transparent 70%), #0b0b0d',
+    frame: '0 18px 60px rgb(0 0 0 / 0.65), 0 0 0 1px #2f3038'
+  }
+}
+
+const escape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+
+function stagePage(image) {
+  const theme = THEMES[image.theme]
+  const icon = image.icon ? `<img class="icon" src="data:image/svg+xml;base64,${Buffer.from(ICON_SVG).toString('base64')}" alt="">` : ''
+  const points = (image.points ?? []).map((p) => `<li>${escape(p)}</li>`).join('')
+  const panels = image.panels.map((name) => `<img class="panel" src="${pathToFileURL(join(PANELS, `${name}.png`))}" alt="">`).join('')
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+    html, body { margin: 0; }
+    body { width: ${STAGE.width}px; height: ${STAGE.height}px; overflow: hidden; display: grid; grid-template-columns: 1fr auto;
+      align-items: center; gap: 48px; padding: 0 72px; box-sizing: border-box; background: ${theme.background}; color: ${theme.ink};
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; }
+    .icon { display: block; width: 112px; height: 112px; margin-bottom: 32px; }
+    h1 { margin: 0 0 20px; font-size: 52px; font-weight: 680; letter-spacing: -0.02em; }
+    p { margin: 0 0 18px; font-size: 22px; line-height: 1.45; color: ${theme.soft}; }
+    p.lede { color: ${theme.ink}; }
+    ul { margin: 12px 0 0; padding: 0 0 0 22px; display: grid; gap: 12px; font-size: 20px; color: ${theme.soft}; }
+    .panels { display: flex; gap: 28px; align-items: flex-start; }
+    /* At the shot's own size: 1x pixels, never scaled. */
+    .panel { display: block; border-radius: 14px; box-shadow: ${theme.frame}; }
+  </style></head><body>
+    <div>${icon}<h1>${escape(image.title)}</h1><p class="lede">${escape(image.lede)}</p>${image.body ? `<p>${escape(image.body)}</p>` : ''}${points ? `<ul>${points}</ul>` : ''}</div>
+    <div class="panels">${panels}</div>
+  </body></html>`
+}
+
+const iconPage = () =>
+  `<!doctype html><html><head><style>html,body{margin:0;background:transparent}img{display:block;width:512px;height:512px}</style></head><body><img src="data:image/svg+xml;base64,${Buffer.from(ICON_SVG).toString('base64')}" alt=""></body></html>`
+
+function findChrome() {
+  const given = arg('--chrome')
+  if (given) return given
+  const candidates = [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/microsoft-edge',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+  ]
+  const found = candidates.find((c) => existsSync(c))
+  if (!found) throw new Error('No Chrome, Chromium or Edge found; pass --chrome /path/to/it.')
+  return found
+}
+
+/** Renders `html` to `out` at `size` with headless Chrome, in a throwaway profile. */
+function render(chrome, html, out, size, transparent = false) {
+  const dir = mkdtempSync(join(tmpdir(), 'stacked-prs-shots-'))
+  try {
+    const page = join(dir, 'page.html')
+    writeFileSync(page, html)
+    execFileSync(
+      chrome,
+      [
+        '--headless=new',
+        '--disable-gpu',
+        '--hide-scrollbars',
+        '--force-device-scale-factor=1',
+        '--allow-file-access-from-files',
+        `--user-data-dir=${join(dir, 'profile')}`,
+        `--window-size=${size.width},${size.height}`,
+        ...(transparent ? ['--default-background-color=00000000'] : []),
+        `--screenshot=${out}`,
+        pathToFileURL(page).href
+      ],
+      { stdio: 'ignore' }
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** PNG width and height, from its IHDR chunk. */
+function pngSize(path) {
+  const bytes = readFileSync(path)
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+}
+
+function shootPanels() {
+  mkdirSync(PANELS, { recursive: true })
+  for (const [scenario, theme] of PANEL_SHOTS) {
+    const out = join(PANELS, `${scenario}-${theme}.png`)
+    try {
+      execFileSync(
+        'orca',
+        // A scenario replay draws the panel at its own size (about 480 px wide), whatever --width says.
+        ['plugin', 'shot', '.', '--scenario', scenario, '--theme', theme, '--out', out],
+        { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'] }
+      )
+    } catch (error) {
+      throw new Error(`orca plugin shot failed on ${scenario} (${theme}). Is Orca's window minimized?\n${error.stderr ?? error.message}`)
+    }
+    console.log(`panel  ${scenario} (${theme})`)
+  }
+}
+
+/** The listing's limits (orca-plugin.v2 schema), checked on what was written. */
+const LIMITS = {
+  'icon.png': { kb: 256, min: [128, 128] },
+  'cover.png': { kb: 1024, min: [800, 500] },
+  screenshot: { kb: 1536, min: [1280, 800] }
+}
+
+function check(file) {
+  const path = join(OUT, file)
+  const { width, height } = pngSize(path)
+  const kb = Math.round(statSync(path).size / 1024)
+  const limit = LIMITS[file] ?? LIMITS.screenshot
+  const problems = [
+    ...(kb > limit.kb ? [`${kb} KB is over ${limit.kb} KB`] : []),
+    ...(width < limit.min[0] || height < limit.min[1] ? [`${width}×${height} is under ${limit.min.join('×')}`] : [])
+  ]
+  console.log(`${problems.length ? 'TOO BIG' : 'image '}  ${file} ${width}×${height}, ${kb} KB${problems.length ? `: ${problems.join('; ')}` : ''}`)
+  return problems.length === 0
+}
+
+try {
+  const chrome = findChrome()
+  if (!process.argv.includes('--stage-only')) shootPanels()
+  mkdirSync(OUT, { recursive: true })
+  render(chrome, iconPage(), join(OUT, 'icon.png'), { width: 512, height: 512 }, true)
+  for (const image of IMAGES) render(chrome, stagePage(image), join(OUT, image.file), STAGE)
+  const ok = ['icon.png', ...IMAGES.map((i) => i.file)].map(check).every(Boolean)
+  if (!ok) process.exit(1)
+} catch (error) {
+  console.error(error.message)
+  process.exit(1)
+}
