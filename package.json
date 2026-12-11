@@ -1,0 +1,9 @@
+{
+  "name": "orca-stacked-prs",
+  "private": true,
+  "description": "Dev tooling only (type checks). The plugin loads without a build step and ships none of this.",
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "typescript": "5.6.3"
+  }
+}
