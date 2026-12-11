@@ -3,8 +3,8 @@
   "manifestVersion": 2,
   "id": "stacked-prs",
   "name": "Stacked PRs",
-  "version": "0.2.0",
-  "description": "Stacked branches (<KEY>_1, _2, ...) in Orca's sidebar: each branch on its parent, with its PR and CI from GitHub or Bitbucket. Restack, update from develop, push with a lease, and close out a stack once it's merged.",
+  "version": "0.2.1",
+  "description": "Stacked branches in Orca's sidebar: each branch on its parent, with its PR and CI from GitHub or Bitbucket. Restack, update from develop, push with a lease, and close out a stack once it's merged.",
   "author": {
     "name": "Jose Hernandez Inzunza"
   },
