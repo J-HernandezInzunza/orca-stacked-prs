@@ -50,6 +50,7 @@ import {
   type RowRun,
   type StepNumber
 } from './closeout-view'
+import { jiraTeam } from './jira'
 import { parseStackBranch } from './names'
 import type { CliResult } from './orca-cli'
 import { KNOWN_HOSTS } from './pr-host'
@@ -101,11 +102,16 @@ const NO_FORM: BitbucketForm = { email: '', token: '', connecting: false, error:
 /** The token sits here only while it's typed: Connect clears it before sending, and nothing persists it. */
 const bitbucketForm = atom<BitbucketForm>(NO_FORM)
 /**
- * The Bitbucket page, open in place of the stack or the list: the account as Bitbucket last answered
- * (null while it's asked), and whether Replace token opened the form. Null while it's closed.
+ * The Atlassian page, open in place of the stack or the list: the Bitbucket account as Bitbucket last
+ * answered (null while it's asked), and whether Replace token opened the form. Null while it's closed.
  */
-export type BitbucketPageState = { status: BitbucketStatus | null; replacing: boolean; error?: string }
-const bitbucketPage = atom<BitbucketPageState | null>(null)
+export type AtlassianPageState = { status: BitbucketStatus | null; replacing: boolean; error?: string }
+const atlassianPage = atom<AtlassianPageState | null>(null)
+/** The Jira Cloud team ticket links go to (`<team>.atlassian.net`); '' for no links. The worker reads it from storage. */
+const savedJiraTeam = atom('jiraTeam', '', { persist: 'storage' })
+/** The Jira field while it's edited (null shows what's saved), and why the last Save was refused. */
+export type JiraField = { team: string; draft: string | null; error: string | null }
+const jiraDraft = atom<{ draft: string | null; error: string | null }>({ draft: null, error: null })
 /** Every repo's PRs, for a stack in several repos: Close out waits for all of them. Null while on their way. */
 const stackStatus = atom<StackStatus | null>(null)
 /** True while a refresh (stack, then PRs) is on its way. */
@@ -1164,10 +1170,13 @@ export default function Panel() {
       onBitbucketField={(field, value) => update(bitbucketForm, (form) => ({ ...form, [field]: value }))}
       onConnectBitbucket={connectBitbucket}
       onDisconnectBitbucket={disconnectBitbucket}
-      bitbucketPage={read(bitbucketPage)}
-      onOpenBitbucket={openBitbucket}
-      onCloseBitbucket={closeBitbucket}
-      onReplaceToken={() => update(bitbucketPage, (page) => page && { ...page, replacing: true })}
+      atlassianPage={read(atlassianPage)}
+      jira={{ team: read(savedJiraTeam), ...read(jiraDraft) }}
+      onJiraField={(draft) => update(jiraDraft, (field) => ({ ...field, draft }))}
+      onSaveJira={saveJiraTeam}
+      onOpenAtlassian={openAtlassian}
+      onCloseAtlassian={closeAtlassian}
+      onReplaceToken={() => update(atlassianPage, (page) => page && { ...page, replacing: true })}
       closeOutActions={{
         onBack: backToStack,
         onShowList: showList,
@@ -1226,10 +1235,14 @@ type Actions = {
   onBitbucketField?: (field: 'email' | 'token', value: string) => unknown
   onConnectBitbucket?: () => unknown
   onDisconnectBitbucket?: () => unknown
-  /** The Bitbucket page, when it's open; it takes the place of the stack or the list. */
-  bitbucketPage?: BitbucketPageState | null
-  onOpenBitbucket?: () => unknown
-  onCloseBitbucket?: () => unknown
+  /** The Atlassian page, when it's open; it takes the place of the stack or the list. */
+  atlassianPage?: AtlassianPageState | null
+  /** The Jira field on the Atlassian page. */
+  jira?: JiraField
+  onJiraField?: (draft: string) => unknown
+  onSaveJira?: () => unknown
+  onOpenAtlassian?: () => unknown
+  onCloseAtlassian?: () => unknown
   onReplaceToken?: () => unknown
 }
 
@@ -1419,27 +1432,40 @@ async function disconnectBitbucket(): Promise<void> {
   await readBitbucketStatus()
 }
 
-/** Opens the Bitbucket page and asks Bitbucket where the account stands. */
-async function openBitbucket(): Promise<void> {
+/** Opens the Atlassian page and asks Bitbucket where the account stands. */
+async function openAtlassian(): Promise<void> {
   update(bitbucketForm, (form) => ({ ...form, error: null }))
-  set(bitbucketPage, { status: null, replacing: false })
+  set(jiraDraft, { draft: null, error: null })
+  set(atlassianPage, { status: null, replacing: false })
   await readBitbucketStatus()
 }
 
 async function readBitbucketStatus(): Promise<void> {
-  let next: Pick<BitbucketPageState, 'status' | 'error'>
+  let next: Pick<AtlassianPageState, 'status' | 'error'>
   try {
     next = { status: await plugin.request('bitbucket.status') }
   } catch (failure) {
     next = { status: null, error: message(failure) }
   }
   // Closed while Bitbucket answered: leave it closed.
-  if (read(bitbucketPage)) set(bitbucketPage, { ...next, replacing: false })
+  if (read(atlassianPage)) set(atlassianPage, { ...next, replacing: false })
 }
 
-/** Back to what was on screen, read again: connecting or disconnecting changes what its PRs say. */
-async function closeBitbucket(): Promise<void> {
-  set(bitbucketPage, null)
+/** Saves the Jira field as a Cloud team, or says why it can't. */
+function saveJiraTeam(): void {
+  const { draft } = read(jiraDraft)
+  const team = jiraTeam(draft ?? read(savedJiraTeam))
+  if (team === null) {
+    update(jiraDraft, (field) => ({ ...field, error: 'Only Jira Cloud sites (<team>.atlassian.net) can be linked.' }))
+    return
+  }
+  set(savedJiraTeam, team)
+  set(jiraDraft, { draft: null, error: null })
+}
+
+/** Back to what was on screen, read again: connecting or disconnecting changes what its PRs say, and the Jira team its link. */
+async function closeAtlassian(): Promise<void> {
+  set(atlassianPage, null)
   await refresh()
 }
 
@@ -1604,7 +1630,7 @@ export function PanelView({
   deciding?: boolean
 } & Actions) {
   const stack = current?.kind === 'stack' ? current : null
-  if (actions.bitbucketPage) return <BitbucketPage page={actions.bitbucketPage} actions={actions} />
+  if (actions.atlassianPage) return <AtlassianPage page={actions.atlassianPage} actions={actions} />
   if (list && !closeOut) {
     // The stacks above the older fold: what the list shows without opening anything.
     const shownCount = list.stacks ? splitByAge(list.stacks, Date.now()).recent.length : 0
@@ -1614,11 +1640,11 @@ export function PanelView({
           <Heading>Stacked PRs</Heading>
           <Row gap="sm" align="center">
             {shownCount > 0 && <Text size="sm" muted>{`${shownCount} ${shownCount === 1 ? 'stack' : 'stacks'}`}</Text>}
-            <IconButton icon="plug" label="Bitbucket" tooltip="Bitbucket connection" onPress={actions.onOpenBitbucket} />
+            <IconButton icon="plug" label="Atlassian" tooltip="Atlassian: Bitbucket connection and Jira links" onPress={actions.onOpenAtlassian} />
             <IconButton icon="refresh" label="Refresh" disabled={loading} onPress={onRefresh} />
           </Row>
         </Row>
-        <BitbucketListCallout statuses={list.statuses} onConnect={actions.onOpenBitbucket} />
+        <BitbucketListCallout statuses={list.statuses} onConnect={actions.onOpenAtlassian} />
         {readError && (
           <Callout tone="danger" title="Couldn't list the stacks">
             <Text size="sm">{readError}</Text>
@@ -1699,7 +1725,7 @@ export function PanelView({
           </Stack>
         )}
         <Stack gap="md">
-          {stack && <BitbucketStackCallout prs={prs} onConnect={actions.onOpenBitbucket} />}
+          {stack && <BitbucketStackCallout prs={prs} onConnect={actions.onOpenAtlassian} />}
           {stack && actions.pushAsked && <PushAsk stack={stack} claims={actions.claims ?? {}} actions={actions} />}
           {stack && ownership(stack, actions.claims) === 'not-mine' && (
             <Box columns={1}>
@@ -2471,27 +2497,69 @@ function BitbucketListCallout({ statuses, onConnect }: { statuses: Record<string
 const TOKEN_PAGE = 'https://id.atlassian.com/manage-profile/security/api-tokens'
 const TOKEN_SCOPES = 'read:account, read:user:bitbucket, read:repository:bitbucket, read:pullrequest:bitbucket, write:pullrequest:bitbucket'
 
-/** The Bitbucket page: where the account stands, checked with Bitbucket, and the form to connect or replace the token. */
-function BitbucketPage({ page, actions }: { page: BitbucketPageState; actions: Actions }) {
+/** The Atlassian page: the Bitbucket connection, checked with Bitbucket, and the Jira Cloud team ticket links go to. */
+function AtlassianPage({ page, actions }: { page: AtlassianPageState; actions: Actions }) {
   const { status } = page
   return (
     <Stack gap="md">
       <Row>
-        <Button size="sm" variant="ghost" disabled={actions.bitbucket?.connecting} onPress={actions.onCloseBitbucket}>
+        <Button size="sm" variant="ghost" disabled={actions.bitbucket?.connecting} onPress={actions.onCloseAtlassian}>
           ← Back
         </Button>
       </Row>
-      <Heading>Bitbucket</Heading>
-      <Text size="sm" muted>
-        PRs and CI for repos on bitbucket.org come from Bitbucket's API, with your Atlassian email and an API token. The token is kept in Orca's encrypted secrets and never shown again.
-      </Text>
-      {page.error && (
+      <Heading>Atlassian</Heading>
+      <Stack gap="sm">
+        <Heading level={3}>Bitbucket</Heading>
+        <Text size="sm" muted>
+          PRs and CI for repos on bitbucket.org come from Bitbucket's API, with your Atlassian email and an API token. The token is kept in Orca's encrypted secrets and never shown again.
+        </Text>
+        {page.error && (
+          <Text size="sm" tone="danger">
+            {page.error}
+          </Text>
+        )}
+        {!status && !page.error && <Spinner label="Checking Bitbucket" />}
+        {status && <BitbucketAccount status={status} replacing={page.replacing} actions={actions} />}
+      </Stack>
+      <JiraSection jira={actions.jira ?? { team: '', draft: null, error: null }} actions={actions} />
+    </Stack>
+  )
+}
+
+/** The Jira Cloud team: only the part before `.atlassian.net` is typed. */
+function JiraSection({ jira, actions }: { jira: JiraField; actions: Actions }) {
+  return (
+    <Stack gap="sm">
+      <Heading level={3}>Jira</Heading>
+      <Row gap="xs" align="center">
+        <Box grow shrink minWidth={0}>
+          <Input
+            label="Jira team"
+            labelHidden
+            value={jira.draft ?? jira.team}
+            placeholder="your-team"
+            onChange={(value) => actions.onJiraField?.(value)}
+            onSubmit={() => actions.onSaveJira?.()}
+          />
+        </Box>
+        <Text size="sm" muted>
+          .atlassian.net
+        </Text>
+        <Button size="sm" variant="outline" disabled={jira.draft === null} onPress={actions.onSaveJira}>
+          Save
+        </Button>
+      </Row>
+      {jira.error ? (
         <Text size="sm" tone="danger">
-          {page.error}
+          {jira.error}
+        </Text>
+      ) : (
+        <Text size="xs" muted>
+          {jira.team
+            ? `A stack whose key is an issue key links to its ticket: PROJ-123 links to ${jira.team}.atlassian.net/browse/PROJ-123.`
+            : 'No ticket links. Set your Jira Cloud team and a stack whose key is an issue key links to its ticket.'}
         </Text>
       )}
-      {!status && !page.error && <Spinner label="Checking Bitbucket" />}
-      {status && <BitbucketAccount status={status} replacing={page.replacing} actions={actions} />}
     </Stack>
   )
 }

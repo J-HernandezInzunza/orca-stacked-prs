@@ -5,6 +5,7 @@ import { basename } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { checkBitbucket, readBitbucketAuth, type BitbucketAuth } from './bitbucket'
 import { prHost } from './hosts'
+import { jiraTeam, ticketUrl } from './jira'
 import { DECLINED_WORD, KNOWN_HOSTS, readStackPrs, type HostName, type NoHost, type PrHost, type StackPrs } from './pr-host'
 import { deleteLocal, deleteOrigin, type DeleteResult } from './cleanup'
 import { gatherRepo, planCloseOut, planForget, planReleases, worktrees, type HoldReason, type ReleasePlan, type RepoFacts, type WorkspaceFacts } from './closeout'
@@ -49,15 +50,10 @@ async function focusedFolder(orca: OrcaWorkerApi): Promise<Folder> {
   return { path: workspace.path, id: workspace.id }
 }
 
-/** `PROJ-123`. Stack keys that aren't issue keys (e.g. `stacked-prs`) get no link. */
-const ISSUE_KEY = /^[A-Z][A-Z0-9]+-\d+$/
-
-/** The key's ticket on the Jira site setting, given as a host or a pasted URL; null without one, or for a key that isn't an issue key. */
+/** The key's ticket on the Jira Cloud team the Atlassian page saved; null without one, or for a key that isn't an issue key. */
 async function stackTicket(orca: OrcaWorkerApi, key: string): Promise<string | null> {
-  const setting = await orca.settings.get('jiraSite')
-  const site = typeof setting === 'string' ? setting.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '') : ''
-  if (!site || !ISSUE_KEY.test(key)) return null
-  return `https://${site}/browse/${key}`
+  const saved = await orca.storage.get('jiraTeam')
+  return ticketUrl(typeof saved === 'string' ? jiraTeam(saved) : null, key)
 }
 
 async function focusedStack(orca: OrcaWorkerApi): Promise<StackView> {

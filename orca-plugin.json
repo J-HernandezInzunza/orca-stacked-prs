@@ -65,13 +65,6 @@
         "description": "Lets Close out mark the stack's workspaces Completed on Orca's board, and Close out and Forget remove them. Orca's plugin API can't do either yet, so this runs the orca CLI (from PATH, else Orca.app): it goes around the plugin API, can break after an Orca update and may not work on every system. Turning it on is your consent to that. Off, workspaces are still moved off their branches.",
         "type": "boolean",
         "default": false
-      },
-      {
-        "key": "jiraSite",
-        "title": "Jira site",
-        "description": "Where a stack's ticket lives, such as your-team.atlassian.net. A stack whose key is a Jira issue key (PROJ-123) links to its ticket there. Leave empty for no links.",
-        "type": "string",
-        "placeholder": "your-team.atlassian.net"
       }
     ]
   },

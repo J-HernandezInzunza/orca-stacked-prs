@@ -669,7 +669,7 @@ async function onBitbucket(prs: () => PrsView, status: () => Status = () => ({ s
   assert.deepEqual(view.warnings, [])
   return view
 }
-const page = (view: View) => view.find({ type: 'Heading', text: 'Bitbucket' })
+const page = (view: View) => view.find({ type: 'Heading', text: 'Atlassian' })
 
 test('a signed-out Bitbucket stack says so in one line near the top, with Connect, and no form on the page', async () => {
   const view = await onBitbucket(() => signedOut)
@@ -682,7 +682,7 @@ test('a signed-out Bitbucket stack says so in one line near the top, with Connec
   await view.unmount()
 })
 
-test('Connect opens the Bitbucket page; connecting there saves, says so, and Back shows the PRs read with it', async () => {
+test('Connect opens the Atlassian page; connecting there saves, says so, and Back shows the PRs read with it', async () => {
   const sent: unknown[] = []
   let signedIn = false
   const view = await onBitbucket(
@@ -702,7 +702,7 @@ test('Connect opens the Bitbucket page; connecting there saves, says so, and Bac
   await view.press({ type: 'Button', text: 'Connect' })
   assert.deepEqual(sent, [{ email: 'jo@example.com', token: 'secret-tok' }])
   assert.match(view.find({ type: 'Callout', label: 'Connected' })?.text ?? '', /jo@example\.com.*A token is saved/)
-  assert.equal(view.find({ type: 'Input' }), null, 'the form is gone once connected')
+  assert.equal(view.find({ type: 'Input', label: 'API token' }), null, 'the form is gone once connected')
   assert.ok(!JSON.stringify([view.tree(), view.persisted, view.host.data()]).includes('secret-tok'), 'the token is kept and shown nowhere in the panel')
 
   await view.press({ type: 'Button', text: /Back/ })
@@ -768,9 +768,9 @@ test('the connected page offers Replace token and Disconnect; Disconnect removes
   const view = await onList(() => (saved ? { state: 'connected', email: 'jo@example.com' } : { state: 'signed-out' }), {
     'bitbucket.disconnect': () => ((saved = false), { ok: true })
   })
-  await view.press({ type: 'IconButton', label: 'Bitbucket' })
+  await view.press({ type: 'IconButton', label: 'Atlassian' })
   assert.ok(page(view))
-  assert.equal(view.find({ type: 'Input' }), null)
+  assert.equal(view.find({ type: 'Input', label: 'API token' }), null)
   await view.press({ type: 'Button', text: 'Replace token' })
   assert.ok(view.find({ type: 'Input', label: 'API token' }), 'Replace token shows the form')
   await view.press({ type: 'Button', text: 'Disconnect' })
@@ -787,10 +787,46 @@ test('with no key store, the stack says Bitbucket cannot be connected here, and 
   assert.equal(button(view, /^Connect$/), null)
   await view.unmount()
   const list = await onList(() => ({ state: 'no-key-store' }))
-  await list.press({ type: 'IconButton', label: 'Bitbucket' })
+  await list.press({ type: 'IconButton', label: 'Atlassian' })
   assert.match(list.find({ type: 'Callout', label: "Bitbucket can't be connected here" })?.text ?? '', /no key store/)
-  assert.equal(list.find({ type: 'Input' }), null)
+  assert.equal(list.find({ type: 'Input', label: 'API token' }), null)
   await list.unmount()
+})
+
+test('the Atlassian page sets the Jira Cloud team ticket links go to: only the part before .atlassian.net is typed', async () => {
+  const host = mockHost({
+    capabilities: ['workspace:read', 'storage:own'],
+    storage: { jiraTeam: 'old-team' },
+    requests: {
+      'stack.get': () => ({ kind: 'standalone', branch: 'develop' }),
+      'stacks.list': () => ({ stacks: [], unmatched: [] }),
+      'bitbucket.status': { state: 'signed-out' }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ type: 'IconButton', label: 'Atlassian' })
+  const field = { type: 'Input', label: 'Jira team' } as const
+  assert.equal(view.valueOf(field), 'old-team', 'what was saved')
+  const suffix = view.find({ type: 'Text', text: '.atlassian.net' })
+  assert.ok(suffix, 'the fixed part, as text beside the field')
+  assert.ok(drawnAbove(view.find({ type: 'Heading', text: 'Bitbucket' }), view.find({ type: 'Heading', text: 'Jira' })), 'a section each')
+
+  await view.type(field, 'https://acme.atlassian.net/browse/PROJ-9', { replace: true })
+  await view.press({ type: 'Button', text: 'Save' })
+  assert.equal(view.host.data().storage.jiraTeam, 'acme', 'only the team is kept')
+  assert.equal(view.valueOf(field), 'acme')
+  assert.ok(view.find({ type: 'Text', text: /PROJ-123 links to acme\.atlassian\.net\/browse\/PROJ-123/ }), 'says where links go')
+
+  await view.type(field, 'jira.acme.com', { replace: true })
+  await view.press({ type: 'Button', text: 'Save' })
+  assert.equal(view.host.data().storage.jiraTeam, 'acme', 'a non-Cloud address saves nothing')
+  assert.equal(view.find({ type: 'Text', text: /Only Jira Cloud/ })?.props.tone, 'danger')
+
+  await view.type(field, '', { replace: true })
+  await view.press({ type: 'Button', text: 'Save' })
+  assert.equal(view.host.data().storage.jiraTeam, '', 'empty: no links')
+  assert.ok(view.find({ type: 'Text', text: /No ticket links/ }))
+  await view.unmount()
 })
 
 test("Create a token on the Bitbucket page opens Atlassian's API token page", async () => {
@@ -846,7 +882,7 @@ test('the list calls out stacks Bitbucket can\'t read, says why on their pills, 
   await view.press({ type: 'Button', text: /Back/ })
   assert.equal(page(view), null)
   assert.ok(view.find({ type: 'Callout', label: "Bitbucket isn't connected" }), 'back on the list')
-  await view.press({ type: 'IconButton', label: 'Bitbucket' })
+  await view.press({ type: 'IconButton', label: 'Atlassian' })
   assert.ok(page(view), 'the header icon opens it too')
   await view.unmount()
 })

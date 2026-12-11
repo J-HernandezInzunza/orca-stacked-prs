@@ -46,8 +46,8 @@ const row = (overrides: Record<string, unknown> = {}) => ({
 })
 const context = { workspaceId: 'ws-1', branch: 'PROJ-1_2', displayName: 'PROJ-1', terminals: [] }
 
-async function stackFor(results: Record<string, unknown>, settings: Record<string, string> = {}) {
-  const host = mockHost({ capabilities: ['workspace:read', 'settings:own', 'storage:own'], results, settings })
+async function stackFor(results: Record<string, unknown>, storage: Record<string, string> = {}) {
+  const host = mockHost({ capabilities: ['workspace:read', 'settings:own', 'storage:own'], results, storage })
   const worker = await mountWorker(main, { host })
   const view = await worker.request('stack.get')
   assert.deepEqual(worker.refusals, [])
@@ -82,17 +82,15 @@ test('reads the stack of the focused workspace', async () => {
   assert.deepEqual(view.kind === 'stack' && view.entries.map((e) => e.branch), ['PROJ-1_1', 'PROJ-1_2'])
 })
 
-test('links a Jira-style key to its ticket on the Jira site setting, given as a host or a URL; no setting, no link', async () => {
+test("links a Jira-style key to its ticket on the Jira Cloud team the Atlassian page saved; none saved, no link", async () => {
   f = makeFixture()
   makeStack(f, 'PROJ-1', 2)
   const focused = {
     'workspace.readContext': context,
     'workspace.list': { workspaces: [row()], truncated: false }
   }
-  const linked = await stackFor(focused, { jiraSite: 'acme.atlassian.net' })
+  const linked = await stackFor(focused, { jiraTeam: 'acme' })
   assert.equal(linked.kind === 'stack' && linked.ticketUrl, 'https://acme.atlassian.net/browse/PROJ-1')
-  const pasted = await stackFor(focused, { jiraSite: ' https://acme.atlassian.net/ ' })
-  assert.equal(pasted.kind === 'stack' && pasted.ticketUrl, 'https://acme.atlassian.net/browse/PROJ-1')
   const unset = await stackFor(focused)
   assert.equal(unset.kind === 'stack' && unset.ticketUrl, null)
 })
@@ -105,7 +103,7 @@ test('a key that is not a Jira issue key gets no ticket link', async () => {
       'workspace.readContext': { ...context, branch: 'stacked-prs_2' },
       'workspace.list': { workspaces: [row({ branch: 'stacked-prs_2' })], truncated: false }
     },
-    { jiraSite: 'acme.atlassian.net' }
+    { jiraTeam: 'acme' }
   )
   assert.equal(view.kind === 'stack' && view.ticketUrl, null)
 })
