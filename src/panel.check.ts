@@ -2,8 +2,10 @@
 // `this-repo` points the focused workspace at the orca-stacked-prs checkout itself (on a stacked branch).
 // `all-merged` answers the panel's requests directly: every PR merged, so Close out takes Restack's place.
 // `list` focuses a workspace on develop, so the panel opens on every stack.
+// `connect-bitbucket` and `bitbucket-rejected` show Connect Bitbucket on a stack with no working token.
 import { fileURLToPath } from 'node:url'
 import { defineCheck } from 'orca/testing'
+import type { PrsView } from './protocol'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const context = (branch: string) => ({ workspaceId: 'ws', branch, displayName: 'orca-stacked-prs', terminals: [] })
@@ -39,7 +41,28 @@ const mergedPr = (id: number) => ({
   host: 'Bitbucket' as const
 })
 
+/** A stack on Bitbucket whose PRs read as `prs`, for Connect Bitbucket's states. */
+const onBitbucket = (prs: PrsView) => ({
+  capabilities: ['workspace:read', 'storage:own'],
+  requests: {
+    'stack.get': () => ({
+      kind: 'stack' as const,
+      key: 'PROJ-1',
+      current: 'PROJ-1_2',
+      defaultBranch: 'develop',
+      fetchedAt: null,
+      ticketUrl: null,
+      repo: 'api',
+      repos: ['api'],
+      entries: [{ ...entry(1), onOrigin: true, inDefault: false, merged: false }, { ...entry(2), onOrigin: true, inDefault: false, merged: false }]
+    }),
+    'prs.get': () => prs
+  }
+})
+
 export default defineCheck({
+  'connect-bitbucket': onBitbucket({ kind: 'unavailable', reason: 'signed-out', host: 'Bitbucket' }),
+  'bitbucket-rejected': onBitbucket({ kind: 'unavailable', reason: 'rejected', host: 'Bitbucket', message: 'Bitbucket rejected the saved token.' }),
   'no-workspace': {
     capabilities: ['workspace:read', 'storage:own'],
     results: {

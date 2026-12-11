@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { readBitbucketAuth, type BitbucketAuth } from './bitbucket'
+import { checkBitbucket, readBitbucketAuth, type BitbucketAuth } from './bitbucket'
 import { prHost } from './hosts'
 import { DECLINED_WORD, KNOWN_HOSTS, readStackPrs, type HostName, type NoHost, type PrHost, type StackPrs } from './pr-host'
 import { deleteLocal, deleteOrigin, type DeleteResult } from './cleanup'
@@ -118,7 +118,32 @@ function whyNoHost(host: NoHost): string {
 
 async function repoPrs(orca: OrcaWorkerApi, path: string, key: string): Promise<StackPrs> {
   const host = await repoHost(orca, path)
-  return hasHost(host) ? readStackPrs(host, key) : host
+  if (hasHost(host)) return readStackPrs(host, key)
+  return host.reason === 'signed-out' && !(await canKeepSecrets(orca)) ? { ...host, noKeyStore: true } : host
+}
+
+/** Whether Orca has a key store to keep secrets in. An Orca too old to say is taken at its word when saving. */
+async function canKeepSecrets(orca: OrcaWorkerApi): Promise<boolean> {
+  try {
+    return (await orca.host.call('secrets.protection')).status !== 'unavailable'
+  } catch {
+    return true
+  }
+}
+
+/** Saves an email and token for Bitbucket once Bitbucket takes them; saves nothing otherwise. */
+async function connectBitbucket(orca: OrcaWorkerApi, input: { email: string; token: string }): Promise<{ ok: true } | { ok: false; message: string }> {
+  const auth = { email: input.email.trim(), token: input.token.trim() }
+  if (!auth.email || !auth.token) return { ok: false, message: 'Enter your Atlassian email and a Bitbucket API token.' }
+  if (!(await canKeepSecrets(orca))) return { ok: false, message: "Orca has no key store on this system to keep a token in, so Bitbucket can't be connected." }
+  const checked = await checkBitbucket(fetch, auth)
+  if (!checked.ok) return { ok: false, message: checked.message }
+  try {
+    await orca.secrets.set('bitbucket', JSON.stringify(auth))
+  } catch (error) {
+    return { ok: false, message: `Bitbucket took the token, but Orca couldn't save it: ${error instanceof Error ? error.message : String(error)}` }
+  }
+  return { ok: true }
 }
 
 /** The repo a folder belongs to, as git's common dir: every worktree of a repo shares it. Null outside a repo. */
@@ -427,6 +452,7 @@ function unreadText(repo: string, prs: Extract<StackPrs, { kind: 'unavailable' }
   if (prs.reason === 'no-host') return `${repo} isn't on ${KNOWN_HOSTS}.`
   if (prs.reason === 'cli-missing') return `gh isn't installed, so ${repo}'s PRs can't be read.`
   if (prs.reason === 'signed-out') return `Bitbucket isn't connected, so ${repo}'s PRs can't be read.`
+  if (prs.reason === 'rejected') return `Bitbucket rejected the saved token, so ${repo}'s PRs can't be read.`
   return `Couldn't read ${repo}'s PRs${prs.message ? `: ${prs.message}` : '.'}`
 }
 
@@ -871,6 +897,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     const alive = truncated || terminals.some((t) => t.id === terminalId)
     const state = alive ? await agentState(orca, place.id, terminalId) : undefined
     return state ? { alive, state } : { alive }
+  })
+  orca.panels.handle('bitbucket.connect', (input) => connectBitbucket(orca, input))
+  orca.panels.handle('bitbucket.disconnect', async () => {
+    await orca.secrets.delete('bitbucket')
+    return { ok: true as const }
   })
   orca.panels.handle('repo.clean', async ({ key, repo }) => {
     const place = await stackWorktree(orca, key, repo)

@@ -158,6 +158,90 @@ test('PRs are unavailable when origin is on no known host, or Bitbucket is not c
   assert.deepEqual(await prsFor('PROJ-1', { bitbucket: '' }), { kind: 'unavailable', reason: 'signed-out', host: 'Bitbucket' })
 })
 
+/** A worker on a Bitbucket stack, signed out unless `secrets` say otherwise; `protection` is what Orca says of its key store. */
+async function bitbucketWorker(secrets: Record<string, string> = { bitbucket: '' }, protection: 'os-keyring' | 'unavailable' = 'os-keyring') {
+  f = makeFixture()
+  makeStack(f, 'PROJ-1', 2)
+  f.git('remote', 'set-url', 'origin', 'git@bitbucket.org:team/the-repo.git')
+  const host = mockHost({
+    capabilities: ['workspace:read', 'settings:own', 'storage:own'],
+    secrets,
+    results: {
+      'workspace.readContext': context,
+      'workspace.list': { workspaces: [row()], truncated: false },
+      'secrets.protection': { status: protection }
+    }
+  })
+  return { host, worker: await mountWorker(main, { host }) }
+}
+
+test('Connect Bitbucket checks the email and token with Bitbucket, then saves them; PRs read with them', async () => {
+  bitbucket = useBitbucket([pr(5, 'PROJ-1_2', 'PROJ-1_1')])
+  const { host, worker } = await bitbucketWorker()
+  assert.deepEqual(await worker.request('bitbucket.connect', { email: ' jo@example.com ', token: ' new-tok ' }), { ok: true })
+  assert.equal(bitbucket.calls[0]?.url.pathname, '/2.0/user')
+  assert.equal(bitbucket.calls[0]?.auth, `Basic ${btoa('jo@example.com:new-tok')}`)
+  assert.equal(host.data().secrets.bitbucket, JSON.stringify({ email: 'jo@example.com', token: 'new-tok' }))
+  const prs = await worker.request('prs.get', { key: 'PROJ-1' })
+  assert.equal(prs.kind === 'ok' && prs.host, 'Bitbucket')
+  assert.equal(prs.kind === 'ok' && prs.byBranch['PROJ-1_2']?.id, 5)
+  assert.equal(bitbucket.calls.at(-1)?.auth, `Basic ${btoa('jo@example.com:new-tok')}`)
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('Connect saves nothing when Bitbucket refuses, or when the email or token is blank', async () => {
+  const { host, worker } = await bitbucketWorker()
+  for (const status of [401, 403]) {
+    globalThis.fetch = makeFakeBitbucket([], { status }).fetch as typeof fetch
+    const result = await worker.request('bitbucket.connect', { email: 'jo@example.com', token: 'bad' })
+    assert.equal(result.ok, false, String(status))
+    assert.match(result.ok ? '' : result.message, status === 401 ? /rejected that email and token/ : /missing a scope/)
+  }
+  let called = false
+  globalThis.fetch = (async () => ((called = true), new Response('{}'))) as typeof fetch
+  for (const input of [{ email: ' ', token: 'tok' }, { email: 'jo@example.com', token: '' }]) {
+    assert.deepEqual(await worker.request('bitbucket.connect', input), { ok: false, message: 'Enter your Atlassian email and a Bitbucket API token.' })
+  }
+  assert.equal(called, false, 'nothing sent for a blank field')
+  assert.equal(host.data().secrets.bitbucket, '', 'nothing saved')
+  await worker.deactivate()
+})
+
+test('with no key store, Connect sends nothing and saves nothing, and signed-out PRs say so', async () => {
+  bitbucket = useBitbucket([])
+  const { host, worker } = await bitbucketWorker({ bitbucket: '' }, 'unavailable')
+  const result = await worker.request('bitbucket.connect', { email: 'jo@example.com', token: 'tok' })
+  assert.match(result.ok ? '' : result.message, /no key store/)
+  assert.equal(bitbucket.calls.length, 0)
+  assert.equal(host.data().secrets.bitbucket, '')
+  assert.deepEqual(await worker.request('prs.get', { key: 'PROJ-1' }), { kind: 'unavailable', reason: 'signed-out', host: 'Bitbucket', noKeyStore: true })
+  await worker.deactivate()
+})
+
+test('Disconnect Bitbucket removes the saved token; PRs read as signed out after', async () => {
+  bitbucket = useBitbucket([])
+  const { host, worker } = await bitbucketWorker(SIGNED_IN)
+  assert.equal((await worker.request('prs.get', { key: 'PROJ-1' })).kind, 'ok')
+  assert.deepEqual(await worker.request('bitbucket.disconnect'), { ok: true })
+  assert.equal('bitbucket' in host.data().secrets, false)
+  assert.deepEqual(await worker.request('prs.get', { key: 'PROJ-1' }), { kind: 'unavailable', reason: 'signed-out', host: 'Bitbucket' })
+  await worker.deactivate()
+})
+
+test('a saved token Bitbucket now rejects reads as rejected, keeping the secret until it is replaced', async () => {
+  globalThis.fetch = makeFakeBitbucket([], { status: 401 }).fetch as typeof fetch
+  const { host, worker } = await bitbucketWorker(SIGNED_IN)
+  assert.deepEqual(await worker.request('prs.get', { key: 'PROJ-1' }), {
+    kind: 'unavailable',
+    reason: 'rejected',
+    host: 'Bitbucket',
+    message: 'Bitbucket rejected the saved token. Connect Bitbucket again with a new one.'
+  })
+  assert.equal(host.data().secrets.bitbucket, SIGNED_IN.bitbucket)
+  await worker.deactivate()
+})
+
 test('restacks and pushes the focused workspace through the worker', async () => {
   f = makeFixture()
   makeStack(f, 'PROJ-1', 2)

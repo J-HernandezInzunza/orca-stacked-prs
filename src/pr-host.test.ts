@@ -41,11 +41,20 @@ const listing = (listed: Awaited<ReturnType<PrHost['list']>>): PrHost => ({
 
 test("a stack's PRs are the host's list by branch; a failed list is unavailable with its message", async () => {
   const prs = await readStackPrs(listing({ ok: true, prs: [pr(2, 'PROJ-1_1', 'MERGED'), pr(1, 'PROJ-1_1', 'OPEN'), pr(3, 'X_1')] }), 'PROJ-1')
-  assert.deepEqual(prs, { kind: 'ok', byBranch: { 'PROJ-1_1': byBranch('PROJ-1', [pr(1, 'PROJ-1_1', 'OPEN')])['PROJ-1_1'] } })
+  assert.deepEqual(prs, { kind: 'ok', host: 'Bitbucket', byBranch: { 'PROJ-1_1': byBranch('PROJ-1', [pr(1, 'PROJ-1_1', 'OPEN')])['PROJ-1_1'] } })
   assert.deepEqual(await readStackPrs(listing({ ok: false, message: '✗ boom' }), 'PROJ-1'), {
     kind: 'unavailable',
     reason: 'failed',
     host: 'Bitbucket',
     message: '✗ boom'
+  })
+})
+
+test('a list the host refused for its token reads as rejected, so the panel asks to connect again', async () => {
+  assert.deepEqual(await readStackPrs(listing({ ok: false, message: 'Bitbucket rejected the saved token.', rejected: true }), 'PROJ-1'), {
+    kind: 'unavailable',
+    reason: 'rejected',
+    host: 'Bitbucket',
+    message: 'Bitbucket rejected the saved token.'
   })
 })

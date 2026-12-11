@@ -34,7 +34,8 @@ export function readBitbucketAuth(saved: string | null): BitbucketAuth | null {
 }
 
 type Remote = { workspace: string; repo: string }
-type Failed = { ok: false; message: string }
+/** `rejected`: Bitbucket answered 401, so the saved token no longer works. */
+type Failed = { ok: false; message: string; rejected?: true }
 type Called = { ok: true; json: unknown } | Failed
 
 type RawPr = {
@@ -53,9 +54,26 @@ type Page<T> = { values?: T[]; next?: string }
 
 const NOT_JSON = "Bitbucket's answer wasn't the JSON expected."
 
+const authHeaders = (auth: BitbucketAuth) => ({ Authorization: `Basic ${btoa(`${auth.email}:${auth.token}`)}`, Accept: 'application/json' })
+
+const unreachable = (error: unknown) => `Couldn't reach Bitbucket: ${error instanceof Error ? error.message : String(error)}.`
+
+/** Whether Bitbucket takes this email and token: Connect's check before it saves them. */
+export async function checkBitbucket(fetcher: Fetch, auth: BitbucketAuth): Promise<{ ok: true } | Failed> {
+  let response: Response
+  try {
+    response = await fetcher(`${API}/user`, { headers: authHeaders(auth) })
+  } catch (error) {
+    return { ok: false, message: unreachable(error) }
+  }
+  if (response.ok) return { ok: true }
+  if (response.status === 401) return { ok: false, message: 'Bitbucket rejected that email and token. Check the email is your Atlassian one, or create a new token.' }
+  return { ok: false, message: refusal(response.status, await response.text(), 'account for this token') }
+}
+
 /** The Bitbucket host for one repo. */
 export function bitbucketHost(fetcher: Fetch, auth: BitbucketAuth, { workspace, repo }: Remote): PrHost {
-  const headers = { Authorization: `Basic ${btoa(`${auth.email}:${auth.token}`)}`, Accept: 'application/json' }
+  const headers = authHeaders(auth)
   const repoUrl = `${API}/repositories/${encodeURIComponent(workspace)}/${encodeURIComponent(repo)}`
 
   /** One API call's JSON, or why there's none, in words that say what to do. */
@@ -64,10 +82,10 @@ export function bitbucketHost(fetcher: Fetch, auth: BitbucketAuth, { workspace, 
     try {
       response = await fetcher(url, { ...init, headers: { ...headers, ...init.headers } })
     } catch (error) {
-      return { ok: false, message: `Couldn't reach Bitbucket: ${error instanceof Error ? error.message : String(error)}.` }
+      return { ok: false, message: unreachable(error) }
     }
     const text = await response.text()
-    if (!response.ok) return { ok: false, message: refusal(response.status, text, `${workspace}/${repo}`) }
+    if (!response.ok) return { ok: false, message: refusal(response.status, text, `${workspace}/${repo}`), ...(response.status === 401 && { rejected: true as const }) }
     try {
       return { ok: true, json: JSON.parse(text) }
     } catch {

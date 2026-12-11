@@ -1,6 +1,6 @@
 // The Bitbucket host against a fake REST API (see testing/fake-bitbucket.ts). No network.
 import { assert, test } from 'orca/testing'
-import { bitbucketHost, parseBitbucketRemote, readBitbucketAuth } from './bitbucket'
+import { bitbucketHost, checkBitbucket, parseBitbucketRemote, readBitbucketAuth } from './bitbucket'
 import { ciStatus, makeFakeBitbucket, pr, type FakeBitbucket, type RawPr } from './testing/fake-bitbucket'
 
 const remote = { workspace: 'ws', repo: 'repo' }
@@ -130,6 +130,7 @@ test('a refused or failed call is reported with what to do, not thrown', async (
     for (const result of [await bitbucket.list('PROJ-1'), await bitbucket.openInto('PROJ-1_2'), await bitbucket.retarget(54, 'PROJ-1_2')]) {
       assert.equal(result.ok, false, String(status))
       assert.match(!result.ok ? result.message : '', message, String(status))
+      assert.equal(!result.ok && result.rejected === true, status === 401, `only a 401 marks the token rejected (${status})`)
     }
   }
 })
@@ -166,4 +167,22 @@ test('finds the open PRs into a branch, ignoring merged ones and other destinati
   const query = fake.calls[0].url.searchParams.get('q') ?? ''
   assert.match(query, /destination\.branch\.name = "PROJ-1_2"/)
   assert.match(query, /state = "OPEN"/)
+})
+
+test('Connect checks an email and token against /user, in the same Basic auth the reads use', async () => {
+  const fake = makeFakeBitbucket([])
+  assert.deepEqual(await checkBitbucket(fake.fetch, auth), { ok: true })
+  assert.equal(fake.calls[0]?.url.pathname, '/2.0/user')
+  assert.equal(fake.calls[0]?.auth, `Basic ${btoa('jo@example.com:tok')}`)
+})
+
+test("Connect says why Bitbucket refused: a rejected token, a missing scope, or no answer", async () => {
+  const refused = async (status: number) => checkBitbucket(makeFakeBitbucket([], { status }).fetch, auth)
+  assert.deepEqual(await refused(401), { ok: false, message: 'Bitbucket rejected that email and token. Check the email is your Atlassian one, or create a new token.' })
+  const scope = await refused(403)
+  assert.match(scope.ok ? '' : scope.message, /^Bitbucket refused: the token is missing a scope\./)
+  assert.deepEqual(await checkBitbucket(async () => Promise.reject(new TypeError('fetch failed')), auth), {
+    ok: false,
+    message: "Couldn't reach Bitbucket: fetch failed."
+  })
 })
