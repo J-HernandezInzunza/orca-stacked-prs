@@ -1,7 +1,8 @@
 // The invented machine the listing images are drawn from (`npm run shots`): a few repos and the stacks
 // on them, each defined once. Every answer the panel asks for (the list, a stack in a repo, its PRs,
 // the counts per repo) is derived from that, so a stack reads the same in every image. A scenario is
-// this machine with a different workspace focused. Names are invented: nothing here is a real repo.
+// this machine with a different workspace focused, and Bitbucket connected or not yet (the same machine
+// before and after connecting). Names are invented: nothing here is a real repo.
 import type { CheckScenario } from 'orca/testing'
 import type { HostName, PrInfo, PrState } from '../pr-host'
 import type { PrsView, RepoStatus, StackAuthors, StackStatus, StackSummary, StackView } from '../protocol'
@@ -15,9 +16,8 @@ type ShowStack = { key: string; parts: Part[]; authors: StackAuthors; daysAgo: n
 
 const DAY = 86_400_000
 
-/** Each repo's host. storefront is on Bitbucket and not connected, so it shows Connect Bitbucket. */
+/** Each repo's host. storefront is on Bitbucket, which is connected unless a scenario says not yet. */
 const HOSTS: Record<string, HostName> = { catalog: 'GitHub', dashboard: 'GitHub', payments: 'GitHub', storefront: 'Bitbucket' }
-const CONNECTED: Record<HostName, boolean> = { GitHub: true, Bitbucket: false }
 
 const MINE = (commits: number): StackAuthors => ({ mine: commits, others: [] })
 
@@ -73,7 +73,7 @@ export const STACKS: ShowStack[] = [
     key: 'APP-57',
     daysAgo: 1,
     authors: MINE(3),
-    parts: [{ repo: 'storefront', workspaces: 1, branches: [{ n: 1, ahead: 2 }, { n: 2, ahead: 1 }] }]
+    parts: [{ repo: 'storefront', workspaces: 1, branches: [{ n: 1, ahead: 2, pr: { id: 14, state: 'OPEN', ci: 'SUCCESSFUL' } }, { n: 2, ahead: 1 }] }]
   },
   {
     key: 'APP-53',
@@ -137,14 +137,17 @@ function prInfo(stack: ShowStack, part: Part, b: Branch): PrInfo | null {
     draft: b.pr.draft === true,
     destination: below ? branchName(stack.key, below.n) : 'develop',
     sourceCommit: null,
-    ci: b.pr.ci ? { rollup: b.pr.ci, url: `https://github.com/acme/${part.repo}/actions` } : null,
+    ci: b.pr.ci ? { rollup: b.pr.ci, url: host === 'GitHub' ? `https://github.com/acme/${part.repo}/actions` : `https://bitbucket.org/acme/${part.repo}/pipelines` } : null,
     host
   }
 }
 
-function prs(stack: ShowStack, part: Part): PrsView {
+/** Whether Bitbucket is connected on this machine yet; gh always is. */
+type Moment = { bitbucket: boolean }
+
+function prs(stack: ShowStack, part: Part, moment: Moment): PrsView {
   const host = HOSTS[part.repo]
-  if (!CONNECTED[host]) return { kind: 'unavailable', reason: 'signed-out', host }
+  if (host === 'Bitbucket' && !moment.bitbucket) return { kind: 'unavailable', reason: 'signed-out', host }
   const byBranch: Record<string, PrInfo> = {}
   for (const b of part.branches) {
     const pr = prInfo(stack, part, b)
@@ -153,8 +156,8 @@ function prs(stack: ShowStack, part: Part): PrsView {
   return { kind: 'ok', host, byBranch }
 }
 
-function repoStatus(stack: ShowStack, part: Part): RepoStatus {
-  const read = prs(stack, part)
+function repoStatus(stack: ShowStack, part: Part, moment: Moment): RepoStatus {
+  const read = prs(stack, part, moment)
   if (read.kind !== 'ok') return { repo: part.repo, kind: 'unavailable', message: `${HOSTS[part.repo]} isn't connected`, reason: 'signed-out', host: HOSTS[part.repo] }
   const count = (state: PrState) => part.branches.filter((b) => b.pr?.state === state).length
   return {
@@ -168,8 +171,8 @@ function repoStatus(stack: ShowStack, part: Part): RepoStatus {
   }
 }
 
-function status(stack: ShowStack): StackStatus {
-  const repos = stack.parts.map((p) => repoStatus(stack, p))
+function status(stack: ShowStack, moment: Moment): StackStatus {
+  const repos = stack.parts.map((p) => repoStatus(stack, p, moment))
   const unread = repos.find((r) => r.kind === 'unavailable')
   if (unread && unread.kind === 'unavailable') return { kind: 'unavailable', message: unread.message, reason: unread.reason, host: unread.host, repos }
   const sum = (k: 'open' | 'merged' | 'declined' | 'none') => repos.reduce((n, r) => n + (r.kind === 'ok' ? r[k] : 0), 0)
@@ -210,8 +213,12 @@ function summary(stack: ShowStack, focus: string | null, now: number): StackSumm
   }
 }
 
-/** This machine with the workspace on `focus`'s stack focused, or with none on a stack (the list). */
-export function showcase(focus: string | null): CheckScenario {
+/**
+ * This machine with the workspace on `focus`'s stack focused, or with none on a stack (the list). Bitbucket
+ * is connected unless `bitbucket` is false: the listing's main images show nothing to fix.
+ */
+export function showcase(focus: string | null, { bitbucket = true }: Partial<Moment> = {}): CheckScenario {
+  const moment = { bitbucket }
   const now = Date.now()
   const known = (key: string) => {
     const stack = stackOf(key)
@@ -228,11 +235,11 @@ export function showcase(focus: string | null): CheckScenario {
         return view(stack, partIn(stack, input?.repo), now)
       },
       'stacks.list': () => ({ stacks: STACKS.map((s) => summary(s, focus, now)), unmatched: [] }),
-      'stacks.status': ({ key }: { key: string }) => status(known(key)),
-      'bitbucket.status': { state: 'signed-out' },
+      'stacks.status': ({ key }: { key: string }) => status(known(key), moment),
+      'bitbucket.status': bitbucket ? { state: 'connected', email: 'you@example.com' } : { state: 'signed-out' },
       'prs.get': ({ key, repo }: { key: string; repo?: string }) => {
         const stack = known(key)
-        return prs(stack, partIn(stack, repo))
+        return prs(stack, partIn(stack, repo), moment)
       }
     }
   }
