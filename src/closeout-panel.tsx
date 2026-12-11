@@ -156,7 +156,7 @@ function CloseOutReview({ state, ...actions }: { state: Ready } & CloseOutAction
       {view.kind === 'no-stack' && <EmptyState icon="branch" title="No stack here" description="No local repo has this stack's branches any more." />}
       {view.kind === 'not-yours' && <EmptyState icon="branch" title="Not offered for this stack" description={view.message} />}
       {view.kind === 'not-offered' && <NotOffered view={view} />}
-      {view.kind === 'plan' && <RunResult plan={view} run={run} optIn={optIn} remove={remove} />}
+      {view.kind === 'plan' && <RunResult plan={view} run={run} optIn={optIn} remove={remove} cli={check.cli} />}
       {/* Once it's done there's nothing left to run or recheck: the top Back is the only way out. */}
       {view.kind === 'plan' && !finished && (
         <RunCard
@@ -164,6 +164,7 @@ function CloseOutReview({ state, ...actions }: { state: Ready } & CloseOutAction
           run={run}
           optIn={optIn}
           remove={remove}
+          cli={check.cli}
           onRemove={actions.onRemove}
           onRun={actions.onRun}
           onRetryRun={actions.onRetryRun}
@@ -175,6 +176,7 @@ function CloseOutReview({ state, ...actions }: { state: Ready } & CloseOutAction
           run={run}
           optIn={optIn}
           remove={remove}
+          cli={check.cli}
           stepsOpen={stepsOpen}
           onOptIn={actions.onOptIn}
           onStepOpen={actions.onStepOpen}
@@ -196,6 +198,7 @@ function RunCard({
   run,
   optIn,
   remove,
+  cli,
   onRemove,
   onRun,
   onRetryRun
@@ -204,11 +207,13 @@ function RunCard({
   run: CloseOutRun | null
   optIn: Record<string, boolean>
   remove: boolean
+  cli: boolean
 } & Pick<CloseOutActions, 'onRemove' | 'onRun' | 'onRetryRun'>) {
   const line = summary(plan, optIn, remove)
   const running = run?.status === 'running'
   const stopped = run?.status === 'stopped'
-  const removable = plan.releases.some((r) => removes(r, true))
+  const hasWorkspaces = plan.releases.some((r) => removes(r, true))
+  const removable = cli && hasWorkspaces
   const forget = plan.mode === 'forget'
   return (
     <Card>
@@ -224,6 +229,11 @@ function RunCard({
             disabled={(!!run && !stopped) || !onRemove}
             onChange={(on) => onRemove?.(on)}
           />
+        )}
+        {!cli && hasWorkspaces && (
+          <Text size="xs" muted>
+            {forget ? CLI_OFF_FORGET : CLI_OFF}
+          </Text>
         )}
         <Box columns={1}>
           <Button
@@ -271,7 +281,7 @@ function CheckList({ steps }: { steps: CheckStep[] }) {
 }
 
 /** How the run ended: everything done, or where it stopped. Either way, how to restore what was deleted. */
-function RunResult({ plan, run, optIn, remove }: { plan: Plan; run: CloseOutRun | null; optIn: Record<string, boolean>; remove: boolean }) {
+function RunResult({ plan, run, optIn, remove, cli }: { plan: Plan; run: CloseOutRun | null; optIn: Record<string, boolean>; remove: boolean; cli: boolean }) {
   if (!run || run.status === 'running') return null
   if (run.status === 'done') {
     return (
@@ -295,14 +305,14 @@ function RunResult({ plan, run, optIn, remove }: { plan: Plan; run: CloseOutRun 
   for (const r of plan.releases) {
     const row = run.releases[releaseKey(r)]
     if (typeof row !== 'object') continue
-    title = plan.mode === 'forget' ? 'Stopped on step 1' : 'Stopped on step 2'
+    title = `Stopped on step ${shownStep(plan, cli, 2)}`
     text = removes(r, remove) ? `${r.path} wasn't removed: ${sentence(row.failed)}` : `${r.path} couldn't be moved off ${r.branch}: ${sentence(row.failed)}`
   }
   for (const b of plan.branches) {
     for (const side of ['local', 'origin'] as const) {
       const row = run.copies[copyKey(b, side)]
       if (typeof row !== 'object') continue
-      title = plan.mode === 'forget' ? 'Stopped on step 2' : 'Stopped on step 3'
+      title = `Stopped on step ${shownStep(plan, cli, 3)}`
       text = `${b.branch} (${side}) wasn't deleted: ${sentence(row.failed)}`
     }
   }
@@ -351,6 +361,16 @@ function NotOffered({ view }: { view: Extract<CloseOutPlan, { kind: 'not-offered
 }
 
 /** Step 2's description while workspaces are removed rather than detached. */
+/**
+ * Step 1 marks workspaces Completed. Forget never does (the stack is its owner's), and without the orcaCli
+ * setting Close out can't, so then the steps count from the move.
+ */
+const marksCompleted = (plan: Plan, cli: boolean) => plan.mode !== 'forget' && cli
+const shownStep = (plan: Plan, cli: boolean, number: StepNumber) => (marksCompleted(plan, cli) ? number : number - 1)
+
+const CLI_OFF = "Marking workspaces Completed and removing them is off: only Orca's CLI can, outside its plugin API. Turn it on in Settings, under Stacked PRs."
+const CLI_OFF_FORGET = "Removing workspaces is off, so they're moved off their branches instead: only Orca's CLI can remove one, outside its plugin API. Turn it on in Settings, under Stacked PRs."
+
 const REMOVE_DESCRIPTION =
   "Git can't delete a checked-out branch. The main folder switches to the default branch; each workspace is removed after the repo's archive script runs. One with uncommitted changes stays."
 
@@ -392,6 +412,7 @@ function CloseOutPlanView({
   run,
   optIn,
   remove,
+  cli,
   stepsOpen,
   onOptIn,
   onStepOpen,
@@ -403,6 +424,7 @@ function CloseOutPlanView({
   run: CloseOutRun | null
   optIn: Record<string, boolean>
   remove: boolean
+  cli: boolean
   stepsOpen: Partial<Record<StepNumber, boolean>>
   onOptIn?: (key: string, on: boolean) => unknown
   onStepOpen?: (step: StepNumber, open: boolean) => unknown
@@ -417,11 +439,10 @@ function CloseOutPlanView({
     b,
     row: branchRow(b, { local: run?.copies[copyKey(b, 'local')], origin: run?.copies[copyKey(b, 'origin')] }, !!optIn[optKey(b)])
   }))
-  // Forget has no step 1: nothing is marked Completed, so its steps count from the move.
   const forget = plan.mode === 'forget'
   const step = (number: StepNumber, rows: RowView[]) => ({
     number,
-    shown: forget ? number - 1 : number,
+    shown: shownStep(plan, cli, number),
     text: forget && number === 3 ? FORGET_BRANCHES : STEP_TEXT[number],
     rows,
     run,
@@ -431,7 +452,7 @@ function CloseOutPlanView({
   const step2 = { ...step(2, releases.map((x) => x.row)), description: remove ? REMOVE_DESCRIPTION : undefined }
   return (
     <Stack gap="md">
-      {!forget && (
+      {marksCompleted(plan, cli) && (
         <CloseOutStep {...step(1, workspaces.map((x) => x.row))}>
           {workspaces.map(({ w, row }) => progressRow(`ws:${w.id}`, w.branch, row))}
         </CloseOutStep>

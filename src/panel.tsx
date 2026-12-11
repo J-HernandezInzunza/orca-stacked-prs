@@ -720,7 +720,8 @@ async function openCloseOut(mode: 'close-out' | 'forget' = 'close-out'): Promise
   await pause(timing.checkHoldMs)
   if (!open()) return
   // Forget removes the workspaces unless unticked: the stack is someone else's, so nothing of it should stay.
-  set(closeOut, { phase: 'ready', check, run: null, optIn: {}, remove: forget, stepsOpen: {}, forget })
+  // Only Orca's CLI can remove one, so that waits on the orcaCli setting.
+  set(closeOut, { phase: 'ready', check, run: null, optIn: {}, remove: forget && check.cli, stepsOpen: {}, forget })
 }
 
 /** One row of the run: the record its state goes in, its key there, its repo, and the request that does it. */
@@ -839,7 +840,7 @@ async function retryCloseOut(): Promise<void> {
     return
   }
   if (shown !== scope || !read(closeOut)) return
-  set(closeOut, { phase: 'ready', check, run, optIn, remove, stepsOpen, forget })
+  set(closeOut, { phase: 'ready', check, run, optIn, remove: remove && check.cli, stepsOpen, forget })
   await runCloseOut()
 }
 

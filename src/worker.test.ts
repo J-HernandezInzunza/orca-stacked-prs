@@ -1003,6 +1003,7 @@ test("closeout.plan reads every local repo with the key's branches, and every wo
 
     const host = mockHost({
       capabilities: ['workspace:read', 'settings:own', 'storage:own'],
+      settings: { orcaCli: true },
       results: {
         'workspace.readContext': context,
         'workspace.list': {
@@ -1235,6 +1236,7 @@ test('closeout.check fetches each repo first; a repo that fails to fetch is repo
   process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
+    settings: { orcaCli: true },
     results: {
       'workspace.readContext': context,
       'workspace.list': { workspaces: [row()], truncated: false },
@@ -1255,6 +1257,7 @@ test('closeout.check fetches each repo first; a repo that fails to fetch is repo
       ['Check the orca CLI', 'done']
     ]
   )
+  assert.equal(check.cli, true)
   assert.match(check.steps[1].message ?? '', /Planned as of its last fetch/)
   assert.deepEqual(
     posted.filter((s) => s.id === 'fetch:back').map((s) => s.state),
@@ -1292,6 +1295,7 @@ test('closeout.complete marks a workspace on the stack Completed through the orc
   const calls = fakeOrcaOnPath()
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
+    settings: { orcaCli: true },
     results: {
       'workspace.readContext': context,
       'workspace.list': {
@@ -1509,6 +1513,7 @@ test('closeout.release with remove removes a clean workspace through the orca CL
   const calls = fakeOrcaOnPath('{"ok":true,"result":{"removed":true}}')
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
+    settings: { orcaCli: true },
     results: {
       'workspace.readContext': { ...context, branch: 'PROJ-1_1' },
       'workspace.list': {
@@ -1538,6 +1543,7 @@ test("closeout.release with remove keeps the workspace when its archive script f
   fakeOrcaOnPath(JSON.stringify({ ok: false, error: { code: 'worktree_archive_hook_failed', message } }), 1)
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
+    settings: { orcaCli: true },
     results: {
       'workspace.readContext': { ...context, branch: 'develop' },
       'workspace.list': { workspaces: [row({ branch: 'develop' }), row({ id: 'ws-2', path: wt2, branch: 'PROJ-1_2' })], truncated: false },
@@ -1548,6 +1554,54 @@ test("closeout.release with remove keeps the workspace when its archive script f
   assert.deepEqual(await worker.request('closeout.release', { key: 'PROJ-1', repo: 'back', path: wt2, how: 'remove' }), { ok: false, message })
   await worker.deactivate()
   assert.equal(f.git('-C', wt2, 'branch', '--show-current'), 'PROJ-1_2', 'still on its branch, so Close out keeps the branch too')
+})
+
+test('with the orca CLI setting off, Close out marks nothing Completed and removes nothing, and never runs the CLI', async () => {
+  f = makeFixture()
+  makeStack(f, 'PROJ-1', 2)
+  const merged = f.git('rev-parse', 'PROJ-1_1')
+  f.git('push', '-q', 'origin', 'PROJ-1_2')
+  const tip2 = f.git('rev-parse', 'PROJ-1_2')
+  f.git('checkout', '-q', 'develop')
+  const wt2 = f.worktree('PROJ-1_2')
+  // Reads as Bitbucket, so the fake toolkit answers for PRs; the fetch fails and the plan stands.
+  f.git('remote', 'set-url', 'origin', '/nowhere/bitbucket.org/team/back.git')
+  toolkit = makeFakeToolkit([pr(1, 'PROJ-1_1', 'develop', 'MERGED', false, merged), pr(2, 'PROJ-1_2', 'develop', 'MERGED', false, tip2)])
+  process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
+  const calls = fakeOrcaOnPath()
+  const host = mockHost({
+    capabilities: ['workspace:read', 'settings:own', 'storage:own'],
+    results: {
+      'workspace.readContext': { ...context, branch: 'develop' },
+      'workspace.list': { workspaces: [row({ branch: 'develop' }), row({ id: 'ws-2', path: wt2, branch: 'PROJ-1_2' })], truncated: false },
+      'project.list': project(f.repo)
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  const check = await worker.request('closeout.check', { key: 'PROJ-1' })
+  const forget = await worker.request('closeout.check', { key: 'PROJ-1', mode: 'forget' })
+  const completed = await worker.request('closeout.complete', { key: 'PROJ-1', path: wt2 })
+  const removed = await worker.request('closeout.release', { key: 'PROJ-1', repo: 'back', path: wt2, how: 'remove' })
+  const detached = await worker.request('closeout.release', { key: 'PROJ-1', repo: 'back', path: wt2, how: 'detach' })
+  await worker.deactivate()
+
+  assert.equal(check.cli, false)
+  assert.equal(forget.cli, false)
+  assert.equal(check.steps.find((s) => s.id === 'cli'), undefined, 'no CLI step to check')
+  assert.equal(check.view.kind, 'plan')
+  if (check.view.kind !== 'plan') return
+  assert.deepEqual(check.view.workspaces, [], 'nothing to mark Completed')
+  assert.deepEqual(
+    check.view.releases.map((r) => [r.branch, r.action]),
+    [['PROJ-1_2', 'release']],
+    'the workspace still moves off its branch'
+  )
+  const offMessage = 'Marking workspaces Completed and removing them is off. Turn it on in Settings, under Stacked PRs.'
+  assert.deepEqual(completed, { ok: false, message: offMessage })
+  assert.deepEqual(removed, { ok: false, message: offMessage })
+  assert.deepEqual(detached, { ok: true })
+  assert.equal(f.git('-C', wt2, 'branch', '--show-current'), '', 'detached')
+  assert.equal(existsSync(calls), false, 'the CLI never ran')
 })
 
 test("the check says why a repo's PRs couldn't be read", async () => {

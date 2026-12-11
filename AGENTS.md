@@ -26,6 +26,7 @@ orca worktree set --worktree path:<path> --workspace-status completed
 orca worktree rm --worktree path:<path> --run-hooks --json     # only when the person ticks Remove these workspaces
 ```
 
+- It's opt-in: the `orcaCli` setting, off by default, whose description is the person's consent. Off, the worker refuses `closeout.complete` and `closeout.release` with `how: 'remove'`, `closeout.check` has no CLI step and plans no workspaces to mark (`cli: false`), and the panel drops step 1 and Remove, says where to turn them on, and counts its steps from the move. Core features stay inside the plugin API and git; anything new that goes around the API gets its own setting like this one.
 - The worker is a trusted worker (plain Node with the user's access), so this works, but it is outside the plugin API and can break on an Orca update. Every CLI call lives in `src/orca-cli.ts`, so there's one place to fix.
 - The worker may not inherit the shell's `PATH`, so `findOrcaCli` falls back to `/Applications/Orca.app/Contents/Resources/bin/orca`.
 - Some CLI errors carry only a code as their message (`selector_not_found`); `markCompleted` reports the envelope's first next step instead.

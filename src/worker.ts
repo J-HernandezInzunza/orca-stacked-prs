@@ -163,6 +163,13 @@ async function scanRefs(path: string, patterns: string[]): Promise<{ refs: Scann
   return { refs, defaultRef: defaultLine?.[2] ?? null, defaultTip: defaultLine?.[1] ?? '' }
 }
 
+/** Whether the person turned on the orcaCli setting, which lets Close out and Forget run Orca's CLI. */
+async function cliAllowed(orca: OrcaWorkerApi): Promise<boolean> {
+  return (await orca.settings.get('orcaCli')) === true
+}
+
+const CLI_OFF = 'Marking workspaces Completed and removing them is off. Turn it on in Settings, under Stacked PRs.'
+
 /** Your other emails, from the setting: any of newline, comma, semicolon or space between them. */
 async function otherEmails(orca: OrcaWorkerApi): Promise<string[]> {
   const setting = await orca.settings.get('emails')
@@ -418,14 +425,15 @@ async function closeOut(orca: OrcaWorkerApi, key: string, fetch: boolean, mode: 
     else steps[index] = step
     if (fetch) orca.panels.post('closeout.progress', step)
   }
+  const cli = await cliAllowed(orca)
   const refusal = await refusedFor(orca, key, mode)
-  if (refusal) return { view: { kind: 'not-yours', message: refusal }, steps }
+  if (refusal) return { view: { kind: 'not-yours', message: refusal }, steps, cli }
   const find = { id: 'repos', label: `Find repos with ${key}` }
   report({ ...find, state: 'running' })
   const repos = await stackRepos(orca, key, await focusedPath(orca))
   if (!repos.length) {
     report({ ...find, state: 'failed', message: `No local repo has ${key}'s branches.` })
-    return { view: { kind: 'no-stack' }, steps }
+    return { view: { kind: 'no-stack' }, steps, cli }
   }
   report({ ...find, state: 'done' })
   const fetches = fetch ? repos.map((r) => ({ id: `fetch:${r.name}`, label: `Fetch ${r.name}` })) : []
@@ -433,7 +441,7 @@ async function closeOut(orca: OrcaWorkerApi, key: string, fetch: boolean, mode: 
   const workspacesStep = { id: 'workspaces', label: "Find the stack's workspaces" }
   const cliStep = { id: 'cli', label: 'Check the orca CLI' }
   // Forget reads no PRs: it never touches origin, so nothing depends on them.
-  for (const step of [...fetches, ...(forget ? [] : [prsStep]), workspacesStep, cliStep]) report({ ...step, state: 'waiting' })
+  for (const step of [...fetches, ...(forget ? [] : [prsStep]), workspacesStep, ...(cli ? [cliStep] : [])]) report({ ...step, state: 'waiting' })
 
   // Every repo fetches at once, and the PRs are read meanwhile: the PR host doesn't need the fetch.
   const fetching = Promise.all(
@@ -463,14 +471,17 @@ async function closeOut(orca: OrcaWorkerApi, key: string, fetch: boolean, mode: 
   const workspaceFacts = await stackWorkspaces(orca, key, byRepo)
   report({ ...workspacesStep, state: 'done' })
 
-  report({ ...cliStep, state: 'running' })
-  if (findOrcaCli(process.env)) report({ ...cliStep, state: 'done' })
-  else report({ ...cliStep, state: 'failed', message: forget ? "Can't find it, so workspaces can't be removed." : "Can't find it, so workspaces can't be marked Completed." })
+  if (cli) {
+    report({ ...cliStep, state: 'running' })
+    if (findOrcaCli(process.env)) report({ ...cliStep, state: 'done' })
+    else report({ ...cliStep, state: 'failed', message: forget ? "Can't find it, so workspaces can't be removed." : "Can't find it, so workspaces can't be marked Completed." })
+  }
 
-  const view = forget ? planForget(key, [...byRepo.values()], workspaceFacts) : planCloseOut(key, [...byRepo.values()], workspaceFacts)
+  const planned = forget ? planForget(key, [...byRepo.values()], workspaceFacts) : planCloseOut(key, [...byRepo.values()], workspaceFacts)
+  const view = planned.kind === 'plan' && !cli ? { ...planned, workspaces: [] } : planned
   const failed = steps.filter((s) => s.state === 'failed')
   orca.log(`${forget ? 'forget' : 'close out'} ${key}${fetch ? ' (checked)' : ''}: ${view.kind}${failed.length ? ` failed ${JSON.stringify(failed)}` : ''}`)
-  return { view, steps }
+  return { view, steps, cli }
 }
 
 /** The key's local Orca workspaces in `byRepo`'s repos (by git common dir). */
@@ -510,6 +521,7 @@ const HOLD_REFUSAL: Record<HoldReason, string> = {
  */
 async function releaseCheckout(orca: OrcaWorkerApi, key: string, repoName: string, path: string, how: 'detach' | 'remove'): Promise<CliResult> {
   const refuse = (message: string): CliResult => ({ ok: false, message })
+  if (how === 'remove' && !(await cliAllowed(orca))) return refuse(CLI_OFF)
   const repos = await stackRepos(orca, key, await focusedPath(orca))
   const repo = repos.find((r) => r.name === repoName)
   if (!repo) return refuse(`${repoName} has no ${key} branches.`)
@@ -551,6 +563,7 @@ async function removeCheckout(orca: OrcaWorkerApi, release: ReleasePlan, workspa
  * the path comes from the panel, so it's checked against Orca's list, not trusted.
  */
 async function completeWorkspace(orca: OrcaWorkerApi, key: string, path: string): Promise<CliResult> {
+  if (!(await cliAllowed(orca))) return { ok: false, message: CLI_OFF }
   const { workspaces } = await orca.host.call('workspace.list')
   const onStack = workspaces.some(
     (w) => w.path === path && w.hostId === 'local' && w.branch !== null && parseStackBranch(w.branch)?.key === key

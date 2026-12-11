@@ -2452,7 +2452,7 @@ async function closeOutPanel(check: () => unknown) {
 }
 
 test('Close out opens in place of the stack, checks first, then reviews each step; Back changes nothing', async () => {
-  const { view, asked } = await closeOutPanel(() => ({ view: closeOutPlan, steps: [] }))
+  const { view, asked } = await closeOutPanel(() => ({ view: closeOutPlan, steps: [], cli: true }))
   await view.press({ type: 'Button', text: /^Close out stack/ })
   assert.deepEqual(view.errors, [])
   assert.equal(nodes(view).length, 0, 'the stack cards are replaced')
@@ -2496,7 +2496,7 @@ test("Forget on this machine: offered on a stack that isn't yours, removes its w
     requests: {
       'stack.get': () => ({ ...stack([entry(1), entry(2)]), authors: sharedAuthors }),
       'prs.get': () => noPrs,
-      'closeout.check': record('closeout.check', { view: forgetPlan, steps: [] }),
+      'closeout.check': record('closeout.check', { view: forgetPlan, steps: [], cli: true }),
       'closeout.release': record('closeout.release', { ok: true }),
       'closeout.delete': record('closeout.delete', { ok: true, restore: 'git branch PROJ-1_1 a' }),
       'stacks.list': () => ({ stacks: [], unmatched: [] })
@@ -2533,7 +2533,7 @@ test('Close out holds the stack by its key: the workspace leaving its branch mid
         return input?.key || onStack ? stack([entry(1), entry(2)]) : { kind: 'standalone', branch: '' }
       },
       'prs.get': () => allMerged,
-      'closeout.check': () => ({ view: closeOutPlan, steps: [] }),
+      'closeout.check': () => ({ view: closeOutPlan, steps: [], cli: true }),
       'stacks.list': () => ({ stacks: [], unmatched: [] })
     }
   })
@@ -2569,7 +2569,7 @@ test("Close out says when it can't run yet, which checks failed, and when the ch
   const failing = await closeOutPanel(() => {
     calls++
     if (calls === 1) throw new Error('worker exploded')
-    return { view: closeOutPlan, steps: [] }
+    return { view: closeOutPlan, steps: [], cli: true }
   })
   await failing.view.press({ type: 'Button', text: /^Close out stack/ })
   assert.match(failing.view.find({ type: 'Callout', label: /Couldn't check/ })?.text ?? '', /worker exploded/)
@@ -2606,7 +2606,7 @@ test('a local copy kept for commits the PR did not merge can be deleted anyway o
     requests: {
       'stack.get': () => stack([entry(1), entry(2)]),
       'prs.get': () => allMerged,
-      'closeout.check': () => ({ view: plan, steps: [] }),
+      'closeout.check': () => ({ view: plan, steps: [], cli: true }),
       'closeout.delete': (input: DeleteCopy) => (deleted.push(input), { ok: true, restore: `git branch ${input.branch} ${input.tip}` })
     }
   })
@@ -2660,7 +2660,7 @@ async function runPanel(
     requests: {
       'stack.get': () => stack([entry(1), entry(2)]),
       'prs.get': () => allMerged,
-      'closeout.check': () => ({ view: twoWorkspaces, steps: [] }),
+      'closeout.check': () => ({ view: twoWorkspaces, steps: [], cli: true }),
       'closeout.complete': ({ path }: { path: string }) => (completed.push(path), order.push('complete'), complete(path)),
       'closeout.release': ({ path, how }: { path: string; how: string }) => (released.push(path), hows.push(how), order.push('release'), release(path)),
       'closeout.delete': (input: DeleteCopy) => (deleted.push(`${input.branch}:${input.side}`), order.push('delete'), remove(input))
@@ -2712,6 +2712,82 @@ test('ticking Remove these workspaces removes each one instead of detaching it, 
   await view.unmount()
 })
 
+test('with the orca CLI setting off, Close out has no Completed step or Remove, says where to turn them on, and only detaches', async () => {
+  const sent: string[] = []
+  const hows: string[] = []
+  const host = mockHost({
+    capabilities: ['workspace:read', 'storage:own'],
+    requests: {
+      'stack.get': () => stack([entry(1), entry(2)]),
+      'prs.get': () => allMerged,
+      'closeout.check': () => ({ view: { ...twoWorkspaces, workspaces: [] }, steps: [], cli: false }),
+      'closeout.complete': () => (sent.push('complete'), { ok: true }),
+      'closeout.release': ({ how }: { how: string }) => (hows.push(how), { ok: true }),
+      'closeout.delete': () => ({ ok: true, restore: null })
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ type: 'Button', text: /^Close out stack/ })
+  assert.equal(view.find({ type: 'Text', text: 'Mark workspaces Completed' }), null)
+  assert.equal(view.find({ type: 'Checkbox', label: /Remove these workspaces/ }), null)
+  assert.ok(
+    view.find({ type: 'Text', text: /^Marking workspaces Completed and removing them is off.*Settings, under Stacked PRs\.$/ }),
+    'says where to turn them on'
+  )
+  await view.press({ type: 'Button', text: /^Close out$/ })
+  assert.deepEqual([sent, hows], [[], ['detach']])
+  await view.unmount()
+})
+
+test('with the orca CLI setting off, Close out counts its steps from the move', async () => {
+  const host = mockHost({
+    capabilities: ['workspace:read', 'storage:own'],
+    requests: {
+      'stack.get': () => stack([entry(1), entry(2)]),
+      'prs.get': () => allMerged,
+      'closeout.check': () => ({ view: { ...twoWorkspaces, workspaces: [] }, steps: [], cli: false }),
+      'closeout.release': () => ({ ok: false, message: 'it moved' }),
+      'closeout.delete': () => ({ ok: true, restore: null })
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ type: 'Button', text: /^Close out stack/ })
+  await view.press({ type: 'Button', text: /^Close out$/ })
+  assert.ok(view.find({ type: 'Callout', label: 'Stopped on step 1' }))
+  await view.unmount()
+})
+
+test('with the orca CLI setting off, Forget detaches workspaces instead of removing them', async () => {
+  const forgetPlan = {
+    kind: 'plan' as const,
+    mode: 'forget' as const,
+    key: 'PROJ-1',
+    workspaces: [],
+    releases: [{ repo: 'back', branch: 'PROJ-1_1', path: '/wt/1', main: false, action: 'release' as const, to: 'origin/develop' }],
+    branches: [{ repo: 'back', branch: 'PROJ-1_1', pr: null, local: { action: 'delete' as const, tip: 'a' }, origin: { action: 'skip' as const } }]
+  }
+  const hows: string[] = []
+  const host = mockHost({
+    capabilities: ['workspace:read', 'storage:own'],
+    storage: { claims: { 'PROJ-1': 'not-mine' } },
+    requests: {
+      'stack.get': () => ({ ...stack([entry(1), entry(2)]), authors: sharedAuthors }),
+      'prs.get': () => noPrs,
+      'closeout.check': () => ({ view: forgetPlan, steps: [], cli: false }),
+      'closeout.release': ({ how }: { how: string }) => (hows.push(how), { ok: true }),
+      'closeout.delete': () => ({ ok: true, restore: 'git branch PROJ-1_1 a' }),
+      'stacks.list': () => ({ stacks: [], unmatched: [] })
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ type: 'Button', text: /^Forget on this machine/ })
+  assert.equal(view.find({ type: 'Checkbox' }), null)
+  assert.ok(view.find({ type: 'Text', text: /^Removing workspaces is off.*Settings, under Stacked PRs\.$/ }))
+  await view.press({ type: 'Button', text: /^Forget$/ })
+  assert.deepEqual(hows, ['detach'])
+  await view.unmount()
+})
+
 test("a failing archive script stops the run on that workspace; unticking and retrying detaches it instead", async () => {
   const failing = { ok: false as const, message: 'Archive hook failed for worktree: /wt/1 — exited 7. db still attached' }
   let first = true
@@ -2741,7 +2817,7 @@ test('mid-run, the row on its way spins on a muted ground; done rows show ✓, t
     requests: {
       'stack.get': () => stack([entry(1), entry(2)]),
       'prs.get': () => allMerged,
-      'closeout.check': () => ({ view: twoWorkspaces, steps: [] }),
+      'closeout.check': () => ({ view: twoWorkspaces, steps: [], cli: true }),
       'closeout.complete': () => ({ ok: true }),
       'closeout.release': () => ({ ok: true }),
       'closeout.delete': () => (deletes++ === 0 ? held : { ok: true, restore: null })
@@ -2781,7 +2857,7 @@ const cleanPlan = {
   }))
 }
 
-async function cleanPanel(check: () => CloseOutCheck = () => ({ view: cleanPlan, steps: [] })) {
+async function cleanPanel(check: () => CloseOutCheck = () => ({ view: cleanPlan, steps: [], cli: true })) {
   const listed: number[] = []
   const host = mockHost({
     capabilities: ['workspace:read', 'storage:own'],
@@ -2837,7 +2913,7 @@ test('the checklist spins each step a moment, even when the worker answers at on
   // Each step spins 100 ms: sampled at 50 ms into the first, then at 150 ms into the second.
   Object.assign(panel.timing, { checkSpinMs: 100, checkHoldMs: 60 })
   try {
-    const { view } = await cleanPanel(() => ({ view: cleanPlan, steps }))
+    const { view } = await cleanPanel(() => ({ view: cleanPlan, steps, cli: true }))
     const opening = view.press({ type: 'Button', text: /^Close out stack/ })
     await new Promise((resolve) => setTimeout(resolve, 50))
     await view.settled()
@@ -2864,7 +2940,7 @@ test("the checklist's pauses wait on the worker, whose timers aren't held back l
     requests: {
       'stack.get': () => stack([entry(1), entry(2)]),
       'prs.get': () => allMerged,
-      'closeout.check': () => ({ view: cleanPlan, steps: [{ id: 'repos', label: 'Find repos with PROJ-1', state: 'done' }] }),
+      'closeout.check': () => ({ view: cleanPlan, steps: [{ id: 'repos', label: 'Find repos with PROJ-1', state: 'done' }], cli: true }),
       // Answers at once: a local timer would hold the review for the whole minute.
       'pace.wait': ({ ms }: { ms: number }) => (waits.push(ms), null)
     }
@@ -2946,7 +3022,7 @@ test('a declined branch is kept unless ticked; ticking it counts it in and delet
     requests: {
       'stack.get': () => stack([entry(1), entry(2)]),
       'prs.get': () => allMerged,
-      'closeout.check': () => ({ view: declined, steps: [] }),
+      'closeout.check': () => ({ view: declined, steps: [], cli: true }),
       'closeout.delete': (input: DeleteCopy) => (deleted.push(input), { ok: true, restore: 'r' })
     }
   })
@@ -2996,7 +3072,7 @@ test('a check step posted after the check answered leaves the review up', async 
     requests: {
       'stack.get': () => stack([entry(1), entry(2)]),
       'prs.get': () => allMerged,
-      'closeout.check': () => ({ view: closeOutPlan, steps: [] })
+      'closeout.check': () => ({ view: closeOutPlan, steps: [], cli: true })
     }
   })
   const view = await mount(panel, { host })
@@ -3019,7 +3095,8 @@ test('when the check answers, every step shows as it ended and holds a moment be
         steps: [
           { id: 'repos', label: 'Find repos with PROJ-1', state: 'done' },
           { id: 'cli', label: 'Check the orca CLI', state: 'done' }
-        ]
+        ],
+        cli: true
       })
     }
   })
