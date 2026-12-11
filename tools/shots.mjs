@@ -89,7 +89,7 @@ const IMAGES = [
   {
     file: 'screenshot-claude.png',
     theme: 'light',
-    title: 'Conflicts, handed off',
+    title: 'Conflicts, resolved',
     lede: 'When a restack conflicts, Claude Code can redo it and resolve it, one press away.',
     body: "It works in a terminal of that workspace and never pushes or forces anything. Ask each time, start automatically, or never: it's a setting.",
     panels: ['showcase-claude-working-light', 'showcase-claude-finished-light']
