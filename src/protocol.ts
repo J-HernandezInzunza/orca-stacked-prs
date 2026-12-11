@@ -69,8 +69,13 @@ export type StackAuthors = { mine: number; others: { name: string; commits: numb
 
 /** PRs counted by state. `host` is the first PR's, for the words. */
 export type PrCounts = { kind: 'ok'; open: number; merged: number; declined: number; none: number; host?: HostName }
-/** Why PRs couldn't be read. */
-export type PrsUnread = { kind: 'unavailable'; message: string }
+/** Why PRs couldn't be read; `reason` and `host` when it's one the person can fix (connect Bitbucket, install gh). */
+export type PrsUnread = {
+  kind: 'unavailable'
+  message: string
+  reason?: Extract<StackPrs, { kind: 'unavailable' }>['reason']
+  host?: HostName
+}
 /** One repo's part of a stack's PRs. */
 export type RepoStatus = { repo: string } & (PrCounts | PrsUnread)
 
@@ -91,6 +96,16 @@ export type RetargetResult = { ok: true; id: number; destination: string } | { o
 
 /** The stack's PRs, or why they can't be shown. */
 export type PrsView = StackPrs | NoWorkspace
+
+/**
+ * Whether Bitbucket is connected, checked with Bitbucket: saved and working, saved but refused, saved but
+ * Bitbucket couldn't be asked, nothing saved, or no key store to save in. Never any part of the token.
+ */
+export type BitbucketStatus =
+  | { state: 'connected'; email: string }
+  | { state: 'rejected' | 'unchecked'; email: string; message: string }
+  | { state: 'signed-out' }
+  | { state: 'no-key-store' }
 
 /** What closing out the focused stack would do, or why there's nothing to close out. */
 export type CloseOutView = CloseOutPlan | { kind: 'no-stack' } | { kind: 'not-yours'; message: string }
@@ -192,6 +207,8 @@ declare module 'orca' {
     'bitbucket.connect': { input: { email: string; token: string }; output: { ok: true } | { ok: false; message: string } }
     /** Removes the saved Bitbucket credentials. */
     'bitbucket.disconnect': { output: { ok: true } }
+    /** Whether Bitbucket is connected, checked with Bitbucket (`GET /2.0/user`). */
+    'bitbucket.status': { output: BitbucketStatus }
   }
   interface PluginPanelEvents {
     /** One branch's step while Restack or Push runs. */

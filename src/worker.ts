@@ -5,12 +5,13 @@ import { basename } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { checkBitbucket, readBitbucketAuth, type BitbucketAuth } from './bitbucket'
 import { prHost } from './hosts'
+import { jiraTeam, ticketUrl } from './jira'
 import { DECLINED_WORD, KNOWN_HOSTS, readStackPrs, type HostName, type NoHost, type PrHost, type StackPrs } from './pr-host'
 import { deleteLocal, deleteOrigin, type DeleteResult } from './cleanup'
 import { gatherRepo, planCloseOut, planForget, planReleases, worktrees, type HoldReason, type ReleasePlan, type RepoFacts, type WorkspaceFacts } from './closeout'
 import { findOrcaCli, markCompleted, removeWorkspace, type CliResult } from './orca-cli'
 import { runFile } from './run'
-import type { CheckStep, CloseOutCheck, DeleteCopy, Fix, NoWorkspace, PrsView, RepoStatus, RepoSummary, RetargetResult, StackAuthors, StackStatus, StackSummary, StackView } from './protocol'
+import type { BitbucketStatus, CheckStep, CloseOutCheck, DeleteCopy, Fix, NoWorkspace, PrsView, RepoStatus, RepoSummary, RetargetResult, StackAuthors, StackStatus, StackSummary, StackView } from './protocol'
 import {
   checkWorkingTree,
   fetchOrigin,
@@ -49,15 +50,10 @@ async function focusedFolder(orca: OrcaWorkerApi): Promise<Folder> {
   return { path: workspace.path, id: workspace.id }
 }
 
-/** `PROJ-123`. Stack keys that aren't issue keys (e.g. `stacked-prs`) get no link. */
-const ISSUE_KEY = /^[A-Z][A-Z0-9]+-\d+$/
-
-/** The key's ticket on the Jira site setting, given as a host or a pasted URL; null without one, or for a key that isn't an issue key. */
+/** The key's ticket on the Jira Cloud team the Atlassian page saved; null without one, or for a key that isn't an issue key. */
 async function stackTicket(orca: OrcaWorkerApi, key: string): Promise<string | null> {
-  const setting = await orca.settings.get('jiraSite')
-  const site = typeof setting === 'string' ? setting.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '') : ''
-  if (!site || !ISSUE_KEY.test(key)) return null
-  return `https://${site}/browse/${key}`
+  const saved = await orca.storage.get('jiraTeam')
+  return ticketUrl(typeof saved === 'string' ? jiraTeam(saved) : null, key)
 }
 
 async function focusedStack(orca: OrcaWorkerApi): Promise<StackView> {
@@ -129,6 +125,15 @@ async function canKeepSecrets(orca: OrcaWorkerApi): Promise<boolean> {
   } catch {
     return true
   }
+}
+
+/** Whether Bitbucket is connected, asking Bitbucket rather than trusting the secret. Names the email, never the token. */
+async function bitbucketStatus(orca: OrcaWorkerApi): Promise<BitbucketStatus> {
+  const auth = await bitbucketAuth(orca)
+  if (!auth) return (await canKeepSecrets(orca)) ? { state: 'signed-out' } : { state: 'no-key-store' }
+  const checked = await checkBitbucket(fetch, auth)
+  if (checked.ok) return { state: 'connected', email: auth.email }
+  return { state: checked.rejected ? 'rejected' : 'unchecked', email: auth.email, message: checked.message }
 }
 
 /** Saves an email and token for Bitbucket once Bitbucket takes them; saves nothing otherwise. */
@@ -349,7 +354,7 @@ async function stackStatus(orca: OrcaWorkerApi, key: string): Promise<StackStatu
   for (const repo of await stackRepos(orca, key, await focusedPath(orca))) {
     const prs = await repoPrs(orca, repo.path, key)
     if (prs.kind !== 'ok') {
-      repos.push({ repo: repo.name, kind: 'unavailable', message: unreadText(repo.name, prs) })
+      repos.push({ repo: repo.name, kind: 'unavailable', message: unreadText(repo.name, prs), reason: prs.reason, ...(prs.host && { host: prs.host }) })
       continue
     }
     const counts = { open: 0, merged: 0, declined: 0, none: 0 }
@@ -366,7 +371,10 @@ async function stackStatus(orca: OrcaWorkerApi, key: string): Promise<StackStatu
     repos.push({ repo: repo.name, kind: 'ok', ...counts, ...(host && { host }) })
   }
   const unread = repos.find((r) => r.kind === 'unavailable')
-  if (unread?.kind === 'unavailable') return { kind: 'unavailable', message: unread.message, repos }
+  if (unread?.kind === 'unavailable') {
+    const { repo: _, ...why } = unread
+    return { ...why, repos }
+  }
   const totals = { open: 0, merged: 0, declined: 0, none: 0 }
   let host: HostName | undefined
   for (const r of repos) {
@@ -899,6 +907,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return state ? { alive, state } : { alive }
   })
   orca.panels.handle('bitbucket.connect', (input) => connectBitbucket(orca, input))
+  orca.panels.handle('bitbucket.status', () => bitbucketStatus(orca))
   orca.panels.handle('bitbucket.disconnect', async () => {
     await orca.secrets.delete('bitbucket')
     return { ok: true as const }

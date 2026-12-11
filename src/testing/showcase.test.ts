@@ -11,8 +11,8 @@ type Reads = {
   status: (input: { key: string }) => StackStatus
 }
 
-function reads(focus: string | null): Reads {
-  const requests = showcase(focus).requests as Record<string, (input?: unknown) => unknown>
+function reads(focus: string | null, bitbucket = true): Reads {
+  const requests = showcase(focus, { bitbucket }).requests as Record<string, (input?: unknown) => unknown>
   return {
     list: () => requests['stacks.list']() as ReturnType<Reads['list']>,
     stack: (input) => requests['stack.get'](input) as StackView,
@@ -24,8 +24,9 @@ function reads(focus: string | null): Reads {
 const counts = (status: PrCounts | { kind: 'unavailable' }) =>
   status.kind === 'ok' ? { open: status.open, merged: status.merged, declined: status.declined, none: status.none } : 'unavailable'
 
-test("each listed stack's branches, repos and PR counts are what its own pages read", () => {
-  const world = reads(null)
+for (const bitbucket of [true, false])
+test(`each listed stack's branches, repos and PR counts are what its own pages read (Bitbucket ${bitbucket ? 'connected' : 'not yet'})`, () => {
+  const world = reads(null, bitbucket)
   const { stacks } = world.list()
   assert.ok(stacks.length >= 5, 'enough stacks to fill the list')
   for (const summary of stacks) {
@@ -83,5 +84,22 @@ test("a stack page without a repo opens on the focused workspace's repo, and its
   const world = reads('APP-42')
   const view = world.stack({ key: 'APP-42' })
   assert.equal(view.kind === 'stack' && view.repo, 'dashboard')
-  assert.equal(world.prs({ key: 'APP-57' }).kind, 'unavailable', 'APP-57 is on Bitbucket, not connected')
+  assert.equal(world.prs({ key: 'APP-57' }).kind, 'ok', 'APP-57 is on Bitbucket, connected')
+  assert.equal(reads('APP-57', false).prs({ key: 'APP-57' }).kind, 'unavailable', 'and before connecting, not read')
+})
+
+test("the connected machine has nothing to fix: every stack's PRs read, so the main images show no alert", () => {
+  const world = reads(null)
+  for (const summary of world.list().stacks) assert.equal(world.status({ key: summary.key }).kind, 'ok', summary.key)
+})
+
+test("the Atlassian page's images agree with the machine: its Bitbucket state is the moment's, and the Jira team is set", () => {
+  for (const bitbucket of [true, false]) {
+    const scenario = showcase(null, { bitbucket, atlassian: true })
+    assert.deepEqual(scenario.persisted, { plugin: { atlassianOpen: true } })
+    assert.equal(scenario.storage?.jiraTeam, 'acme')
+    const status = (scenario.requests as Record<string, unknown>)['bitbucket.status'] as { state: string }
+    assert.equal(status.state, bitbucket ? 'connected' : 'signed-out')
+  }
+  assert.equal(showcase(null).persisted, undefined, 'other images open on the stacks')
 })

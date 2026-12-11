@@ -46,8 +46,8 @@ const row = (overrides: Record<string, unknown> = {}) => ({
 })
 const context = { workspaceId: 'ws-1', branch: 'PROJ-1_2', displayName: 'PROJ-1', terminals: [] }
 
-async function stackFor(results: Record<string, unknown>, settings: Record<string, string> = {}) {
-  const host = mockHost({ capabilities: ['workspace:read', 'settings:own', 'storage:own'], results, settings })
+async function stackFor(results: Record<string, unknown>, storage: Record<string, string> = {}) {
+  const host = mockHost({ capabilities: ['workspace:read', 'settings:own', 'storage:own'], results, storage })
   const worker = await mountWorker(main, { host })
   const view = await worker.request('stack.get')
   assert.deepEqual(worker.refusals, [])
@@ -82,17 +82,15 @@ test('reads the stack of the focused workspace', async () => {
   assert.deepEqual(view.kind === 'stack' && view.entries.map((e) => e.branch), ['PROJ-1_1', 'PROJ-1_2'])
 })
 
-test('links a Jira-style key to its ticket on the Jira site setting, given as a host or a URL; no setting, no link', async () => {
+test("links a Jira-style key to its ticket on the Jira Cloud team the Atlassian page saved; none saved, no link", async () => {
   f = makeFixture()
   makeStack(f, 'PROJ-1', 2)
   const focused = {
     'workspace.readContext': context,
     'workspace.list': { workspaces: [row()], truncated: false }
   }
-  const linked = await stackFor(focused, { jiraSite: 'acme.atlassian.net' })
+  const linked = await stackFor(focused, { jiraTeam: 'acme' })
   assert.equal(linked.kind === 'stack' && linked.ticketUrl, 'https://acme.atlassian.net/browse/PROJ-1')
-  const pasted = await stackFor(focused, { jiraSite: ' https://acme.atlassian.net/ ' })
-  assert.equal(pasted.kind === 'stack' && pasted.ticketUrl, 'https://acme.atlassian.net/browse/PROJ-1')
   const unset = await stackFor(focused)
   assert.equal(unset.kind === 'stack' && unset.ticketUrl, null)
 })
@@ -105,7 +103,7 @@ test('a key that is not a Jira issue key gets no ticket link', async () => {
       'workspace.readContext': { ...context, branch: 'stacked-prs_2' },
       'workspace.list': { workspaces: [row({ branch: 'stacked-prs_2' })], truncated: false }
     },
-    { jiraSite: 'acme.atlassian.net' }
+    { jiraTeam: 'acme' }
   )
   assert.equal(view.kind === 'stack' && view.ticketUrl, null)
 })
@@ -226,6 +224,44 @@ test('Disconnect Bitbucket removes the saved token; PRs read as signed out after
   assert.deepEqual(await worker.request('bitbucket.disconnect'), { ok: true })
   assert.equal('bitbucket' in host.data().secrets, false)
   assert.deepEqual(await worker.request('prs.get', { key: 'PROJ-1' }), { kind: 'unavailable', reason: 'signed-out', host: 'Bitbucket' })
+  await worker.deactivate()
+})
+
+test("Bitbucket's status says whether a token is saved and works, naming the email and never the token", async () => {
+  bitbucket = useBitbucket([])
+  const { worker } = await bitbucketWorker(SIGNED_IN)
+  const connected = await worker.request('bitbucket.status')
+  assert.deepEqual(connected, { state: 'connected', email: 'jo@example.com' })
+  assert.equal(bitbucket.calls.at(-1)?.url.pathname, '/2.0/user', 'checked with Bitbucket, not just read from the secret')
+  assert.ok(!JSON.stringify(connected).includes('tok'), 'no part of the token')
+
+  globalThis.fetch = makeFakeBitbucket([], { status: 401 }).fetch as typeof fetch
+  const refused = await worker.request('bitbucket.status')
+  assert.equal(refused.state, 'rejected')
+  assert.equal(refused.state === 'rejected' && refused.email, 'jo@example.com')
+
+  globalThis.fetch = (async () => Promise.reject(new TypeError('fetch failed'))) as typeof fetch
+  const offline = await worker.request('bitbucket.status')
+  assert.equal(offline.state, 'unchecked', "saved, but Bitbucket couldn't be asked")
+  await worker.deactivate()
+
+  const out = await bitbucketWorker()
+  assert.deepEqual(await out.worker.request('bitbucket.status'), { state: 'signed-out' })
+  await out.worker.deactivate()
+  const nowhere = await bitbucketWorker({ bitbucket: '' }, 'unavailable')
+  assert.deepEqual(await nowhere.worker.request('bitbucket.status'), { state: 'no-key-store' })
+  await nowhere.worker.deactivate()
+})
+
+test("a repo whose PRs can't be read carries why and its host into the stack's status, for the list's pills", async () => {
+  const { worker } = await bitbucketWorker()
+  const status = await worker.request('stacks.status', { key: 'PROJ-1' })
+  assert.equal(status.kind, 'unavailable')
+  assert.deepEqual(
+    status.repos.map((r) => r.kind === 'unavailable' && { reason: r.reason, host: r.host }),
+    [{ reason: 'signed-out', host: 'Bitbucket' }]
+  )
+  assert.equal(status.kind === 'unavailable' && status.reason, 'signed-out')
   await worker.deactivate()
 })
 
@@ -586,7 +622,8 @@ test('stacks.status counts the PRs of every branch, and says why when they can\'
   assert.deepEqual(await plain.request('stacks.status', { key: 'PROJ-1' }), {
     kind: 'unavailable',
     message: "back isn't on Bitbucket or GitHub.",
-    repos: [{ repo: 'back', kind: 'unavailable', message: "back isn't on Bitbucket or GitHub." }]
+    reason: 'no-host',
+    repos: [{ repo: 'back', kind: 'unavailable', message: "back isn't on Bitbucket or GitHub.", reason: 'no-host' }]
   })
   await plain.deactivate()
 
@@ -1215,9 +1252,10 @@ test("stacks.status counts each repo's PRs; one repo that can't be read leaves t
     assert.deepEqual(status, {
       kind: 'unavailable',
       message: "front isn't on Bitbucket or GitHub.",
+      reason: 'no-host',
       repos: [
         { repo: 'back', kind: 'ok', open: 1, merged: 1, declined: 0, none: 0, host: 'Bitbucket' },
-        { repo: 'front', kind: 'unavailable', message: "front isn't on Bitbucket or GitHub." }
+        { repo: 'front', kind: 'unavailable', message: "front isn't on Bitbucket or GitHub.", reason: 'no-host' }
       ]
     })
   } finally {

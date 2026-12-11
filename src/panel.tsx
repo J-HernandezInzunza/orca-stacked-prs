@@ -33,7 +33,7 @@ import {
 } from 'orca'
 import type { DeleteResult } from './cleanup'
 import type { BranchPlan } from './closeout'
-import { CloseOutView, type CloseOutActions, type CloseOutState } from './closeout-panel'
+import { CheckList, CloseOutView, type CloseOutActions, type CloseOutState } from './closeout-panel'
 import {
   closable,
   closeOutWait,
@@ -50,10 +50,11 @@ import {
   type RowRun,
   type StepNumber
 } from './closeout-view'
+import { jiraTeam } from './jira'
 import { parseStackBranch } from './names'
 import type { CliResult } from './orca-cli'
 import { KNOWN_HOSTS } from './pr-host'
-import type { CheckStep, CloseOutCheck, Fix, PrsView, RetargetResult, StackStatus, StackSummary, StackView } from './protocol'
+import type { BitbucketStatus, CheckStep, CloseOutCheck, Fix, PrsView, RetargetResult, StackStatus, StackSummary, StackView } from './protocol'
 import type { FixResult, ProgressEvent, PushResult, RestackResult } from './restack'
 import type { StackEntry } from './stack'
 import { authorSplit, groupStacks, ownership, readyToCloseOut, RECENT_DAYS, repoLine, splitByAge, splitLabel, stackMeta, statusBadges, type Claims, type Ownership } from './stack-list'
@@ -98,8 +99,29 @@ const prs = atom<PrsView | null>(null)
 /** Connect Bitbucket's form: what's typed, whether it's on its way, and why the last try failed. */
 export type BitbucketForm = { email: string; token: string; connecting: boolean; error: string | null }
 const NO_FORM: BitbucketForm = { email: '', token: '', connecting: false, error: null }
-/** The token sits here only while it's typed: Connect clears it before sending, and nothing persists it. */
+/** The token sits here only while it's typed: Save clears it before sending, and nothing persists it. */
 const bitbucketForm = atom<BitbucketForm>(NO_FORM)
+/**
+ * The Atlassian page, open in place of the stack or the list: the Bitbucket account as Bitbucket last
+ * answered (null while it's asked), and whether Replace token opened the form. Null while it's closed.
+ */
+export type AtlassianPageState = {
+  status: BitbucketStatus | null
+  replacing: boolean
+  error?: string
+  /** Connect's or Disconnect's steps while they run, in place of the account. */
+  steps?: CheckStep[]
+  /** What the last Disconnect did, above the form it brought back. */
+  notice?: string
+}
+const atlassianPage = atom<AtlassianPageState | null>(null)
+/** The Atlassian page was open: a reloaded panel reopens it. Only the flag is kept, never what's in the form. */
+const atlassianOpen = atom('atlassianOpen', false, { persist: 'plugin' })
+/** The Jira Cloud team ticket links go to (`<team>.atlassian.net`); '' for no links. The worker reads it from storage. */
+const savedJiraTeam = atom('jiraTeam', '', { persist: 'storage' })
+/** The Jira field while it's edited (null shows what's saved), and why the last Save was refused. */
+export type JiraField = { team: string; draft: string | null; error: string | null }
+const jiraDraft = atom<{ draft: string | null; error: string | null }>({ draft: null, error: null })
 /** Every repo's PRs, for a stack in several repos: Close out waits for all of them. Null while on their way. */
 const stackStatus = atom<StackStatus | null>(null)
 /** True while a refresh (stack, then PRs) is on its way. */
@@ -193,6 +215,10 @@ export const timing = {
   checkHoldMs: 500,
   rowSpinMs: 250,
   foldDelayMs: 400,
+  /** Connect's check and Disconnect's removal spin at least this long, so a fast answer doesn't flash past. */
+  connectSpinMs: 700,
+  /** How long their last step holds at ✓ or ! before the page shows the result. */
+  connectHoldMs: 500,
   ciPollMs: 30_000
 }
 
@@ -936,6 +962,7 @@ export function setup(ctx: PanelContext): void {
     clearInterval(ciPoll)
   })
   void refresh()
+  if (read(atlassianOpen)) void openAtlassian()
   // Orca sends the current workspace to each new subscriber first.
   ctx.subscriptions.push(on('workspace.changed', ({ context }) => void onWorkspaceChanged(context?.workspaceId ?? null)))
   ctx.subscriptions.push(
@@ -1041,13 +1068,17 @@ function Warnings({
           </Text>
         </Callout>
       )}
-      {elsewhere.length > 0 && (
-        <Callout tone="warning" title="Checked out in another worktree">
-          <Text size="sm">
-            {elsewhere.map((e) => `${e.branch} (${e.worktree})`).join(', ')}. Restacking would skip it.
-          </Text>
-        </Callout>
-      )}
+      {elsewhere.length > 0 &&
+        // A finished stack offers Close out, not Restack, and Close out moves these checkouts itself.
+        (closable(entries, prs) ? (
+          <Callout tone="neutral" title="Checked out in other workspaces">
+            <Text size="sm">{`${elsewhere.map((e) => `${e.branch} (${e.worktree})`).join(', ')}. Close out moves them off their branches first.`}</Text>
+          </Callout>
+        ) : (
+          <Callout tone="warning" title="Checked out in another worktree">
+            <Text size="sm">{`${elsewhere.map((e) => `${e.branch} (${e.worktree})`).join(', ')}. Restacking would skip ${elsewhere.length === 1 ? 'it' : 'them'}.`}</Text>
+          </Callout>
+        ))}
       {missing.length > 0 && (
         <Callout tone="warning" title="No parent found">
           <Text size="sm">
@@ -1152,8 +1183,14 @@ export default function Panel() {
       onForget={() => openCloseOut('forget')}
       bitbucket={read(bitbucketForm)}
       onBitbucketField={(field, value) => update(bitbucketForm, (form) => ({ ...form, [field]: value }))}
-      onConnectBitbucket={connectBitbucket}
       onDisconnectBitbucket={disconnectBitbucket}
+      atlassianPage={read(atlassianPage)}
+      jira={{ team: read(savedJiraTeam), ...read(jiraDraft) }}
+      onJiraField={(draft) => update(jiraDraft, (field) => ({ ...field, draft }))}
+      onSaveAtlassian={saveAtlassian}
+      onOpenAtlassian={openAtlassian}
+      onCloseAtlassian={closeAtlassian}
+      onReplaceToken={() => update(atlassianPage, (page) => page && { ...page, replacing: true })}
       closeOutActions={{
         onBack: backToStack,
         onShowList: showList,
@@ -1207,11 +1244,20 @@ type Actions = {
   onCloseOut?: () => unknown
   /** Every repo's PRs, on a stack in several repos; null while they're on their way. */
   stackStatus?: StackStatus | null
-  /** Connect Bitbucket's form, shown on a Bitbucket stack with no working token. */
+  /** Connect Bitbucket's form, on the Bitbucket page. */
   bitbucket?: BitbucketForm
   onBitbucketField?: (field: 'email' | 'token', value: string) => unknown
-  onConnectBitbucket?: () => unknown
   onDisconnectBitbucket?: () => unknown
+  /** The Atlassian page, when it's open; it takes the place of the stack or the list. */
+  atlassianPage?: AtlassianPageState | null
+  /** The Jira field on the Atlassian page. */
+  jira?: JiraField
+  onJiraField?: (draft: string) => unknown
+  /** The Atlassian page's one Save: the Jira team, and Bitbucket's form when it's open. */
+  onSaveAtlassian?: () => unknown
+  onOpenAtlassian?: () => unknown
+  onCloseAtlassian?: () => unknown
+  onReplaceToken?: () => unknown
 }
 
 /** The branches not on their parent yet; all of them when there's no stack to look at. */
@@ -1375,28 +1421,118 @@ async function openExternal(url: string): Promise<void> {
   await host.call('shell.openExternal', { url })
 }
 
-/** Sends the form to the worker, which saves it once Bitbucket takes it; then reads the PRs with it. */
+/** Shows Connect's or Disconnect's steps on the Atlassian page in place of the account; undefined puts the account back. */
+const showSteps = (steps: CheckStep[] | undefined) => update(atlassianPage, (page) => page && { ...page, steps })
+
+/** Connect's two steps. The worker does both in one request; the second is paced so each reads as it happens. */
+const connectSteps = (check: CheckStep['state'], save: CheckStep['state'], why?: string): CheckStep[] => [
+  { id: 'check', label: 'Check the token with Bitbucket', state: check, ...(why && { message: why }) },
+  { id: 'save', label: "Save it in Orca's encrypted secrets", state: save }
+]
+
+/**
+ * Sends the form to the worker, which saves it once Bitbucket takes it. The form steps aside for the
+ * steps, each spinning a moment at least, then the page shows Connected, or the form again with why.
+ */
 async function connectBitbucket(): Promise<void> {
   const { email, token, connecting } = read(bitbucketForm)
   if (connecting || !email.trim() || !token.trim()) return
   set(bitbucketForm, { email, token: '', connecting: true, error: null })
-  let error: string | null
-  try {
-    const result = await plugin.request('bitbucket.connect', { email, token })
-    error = result.ok ? null : result.message
-  } catch (failure) {
-    error = message(failure)
+  showSteps(connectSteps('running', 'waiting'))
+  const [error] = await Promise.all([
+    plugin.request('bitbucket.connect', { email, token }).then(
+      (result) => (result.ok ? null : result.message),
+      (failure) => message(failure)
+    ),
+    pause(timing.connectSpinMs)
+  ])
+  if (error === null) {
+    showSteps(connectSteps('done', 'running'))
+    await pause(timing.rowSpinMs)
+    showSteps(connectSteps('done', 'done'))
+  } else {
+    showSteps(connectSteps('failed', 'waiting', error))
   }
+  await pause(timing.connectHoldMs)
   update(bitbucketForm, (form) => ({ ...form, connecting: false, error }))
-  if (error === null) await refresh()
+  if (error === null) await readBitbucketStatus()
+  else showSteps(undefined)
 }
 
+/** Removes the saved token, as a step, then says so above the form it brings back. */
 async function disconnectBitbucket(): Promise<void> {
+  const step = (state: CheckStep['state'], why?: string): CheckStep[] => [{ id: 'remove', label: 'Remove the saved token', state, ...(why && { message: why }) }]
+  showSteps(step('running'))
+  const [failed] = await Promise.all([
+    plugin.request('bitbucket.disconnect').then(
+      () => null,
+      (failure) => message(failure)
+    ),
+    pause(timing.connectSpinMs)
+  ])
+  showSteps(step(failed ? 'failed' : 'done', failed ?? undefined))
+  await pause(timing.connectHoldMs)
+  await readBitbucketStatus()
+  if (failed) update(bitbucketForm, (form) => ({ ...form, error: failed }))
+  else update(atlassianPage, (page) => page && { ...page, notice: "The saved token was removed from Orca's secrets. Connect again any time below." })
+}
+
+/** Opens the Atlassian page and asks Bitbucket where the account stands. */
+async function openAtlassian(): Promise<void> {
+  update(bitbucketForm, (form) => ({ ...form, error: null }))
+  set(jiraDraft, { draft: null, error: null })
+  set(atlassianOpen, true)
+  set(atlassianPage, { status: null, replacing: false })
+  await readBitbucketStatus()
+}
+
+async function readBitbucketStatus(): Promise<void> {
+  let next: Pick<AtlassianPageState, 'status' | 'error'>
   try {
-    await plugin.request('bitbucket.disconnect')
+    next = { status: await plugin.request('bitbucket.status') }
   } catch (failure) {
-    update(bitbucketForm, (form) => ({ ...form, error: message(failure) }))
+    next = { status: null, error: message(failure) }
   }
+  // Closed while Bitbucket answered: leave it closed.
+  if (read(atlassianPage)) set(atlassianPage, { ...next, replacing: false })
+}
+
+/** Saves the Jira field as a Cloud team, or says why it can't. */
+function saveJiraTeam(): void {
+  const { draft } = read(jiraDraft)
+  const team = jiraTeam(draft ?? read(savedJiraTeam))
+  if (team === null) {
+    update(jiraDraft, (field) => ({ ...field, error: 'Only Jira Cloud sites (<team>.atlassian.net) can be linked.' }))
+    return
+  }
+  set(savedJiraTeam, team)
+  set(jiraDraft, { draft: null, error: null })
+}
+
+/** Whether the page shows Bitbucket's form: nothing saved yet, a token Bitbucket refused, or Replace token. */
+const bitbucketFormOpen = (page: AtlassianPageState | null) =>
+  !!page && (page.replacing || page.status?.state === 'signed-out' || page.status?.state === 'rejected')
+
+/**
+ * The Atlassian page's one Save: the Jira team when it changed (local, at once), then Bitbucket's email and
+ * token when its form is open and filled in (checked with Bitbucket first). Each section says what failed.
+ */
+async function saveAtlassian(): Promise<void> {
+  if (read(jiraDraft).draft !== null) saveJiraTeam()
+  if (!bitbucketFormOpen(read(atlassianPage))) return
+  const { email, token, connecting } = read(bitbucketForm)
+  if (connecting || (!email.trim() && !token.trim())) return
+  if (!email.trim() || !token.trim()) {
+    update(bitbucketForm, (form) => ({ ...form, error: 'Enter both your Atlassian email and an API token to connect Bitbucket.' }))
+    return
+  }
+  await connectBitbucket()
+}
+
+/** Back to what was on screen, read again: connecting or disconnecting changes what its PRs say, and the Jira team its link. */
+async function closeAtlassian(): Promise<void> {
+  set(atlassianOpen, false)
+  set(atlassianPage, null)
   await refresh()
 }
 
@@ -1561,6 +1697,7 @@ export function PanelView({
   deciding?: boolean
 } & Actions) {
   const stack = current?.kind === 'stack' ? current : null
+  if (actions.atlassianPage) return <AtlassianPage page={actions.atlassianPage} actions={actions} />
   if (list && !closeOut) {
     // The stacks above the older fold: what the list shows without opening anything.
     const shownCount = list.stacks ? splitByAge(list.stacks, Date.now()).recent.length : 0
@@ -1570,9 +1707,11 @@ export function PanelView({
           <Heading>Stacked PRs</Heading>
           <Row gap="sm" align="center">
             {shownCount > 0 && <Text size="sm" muted>{`${shownCount} ${shownCount === 1 ? 'stack' : 'stacks'}`}</Text>}
+            <IconButton icon="plug" label="Atlassian" tooltip="Atlassian: Bitbucket connection and Jira links" onPress={actions.onOpenAtlassian} />
             <IconButton icon="refresh" label="Refresh" disabled={loading} onPress={onRefresh} />
           </Row>
         </Row>
+        <BitbucketListCallout statuses={list.statuses} onConnect={actions.onOpenAtlassian} />
         {readError && (
           <Callout tone="danger" title="Couldn't list the stacks">
             <Text size="sm">{readError}</Text>
@@ -1653,6 +1792,7 @@ export function PanelView({
           </Stack>
         )}
         <Stack gap="md">
+          {stack && <BitbucketStackCallout prs={prs} onConnect={actions.onOpenAtlassian} />}
           {stack && actions.pushAsked && <PushAsk stack={stack} claims={actions.claims ?? {}} actions={actions} />}
           {stack && ownership(stack, actions.claims) === 'not-mine' && (
             <Box columns={1}>
@@ -2361,87 +2501,226 @@ function Pill({ badge }: { badge: TreeBadge }) {
   )
 }
 
-/** Why the PRs aren't shown, or Connect Bitbucket in its place; and Disconnect while a Bitbucket token is saved. */
-function PrsStatus({ prs, actions }: { prs: PrsView | null; actions: Actions }) {
+/** Why the PRs aren't shown, as a line under the cards; Bitbucket's own reasons get the callout at the top instead. */
+function PrsStatus({ prs }: { prs: PrsView | null }) {
   // While they load, each card shows a spinner.
-  if (!prs || prs.kind === 'none') return null
-  const onBitbucket = prs.host === 'Bitbucket'
-  const unread = prs.kind === 'unavailable' ? prs : null
-  const connect = onBitbucket && (unread?.reason === 'signed-out' || unread?.reason === 'rejected')
-  const saved = onBitbucket && unread?.reason !== 'signed-out'
-  if (!unread && !saved) return null
+  if (!prs || prs.kind !== 'unavailable' || connectable(prs)) return null
   return (
-    <Stack gap="sm">
-      {connect && unread ? (
-        <ConnectBitbucket rejected={unread.reason === 'rejected'} noKeyStore={!!unread.noKeyStore} actions={actions} />
-      ) : (
-        unread && (
-          <Text size="xs" tone={unread.reason === 'failed' ? 'danger' : undefined} muted={unread.reason !== 'failed'}>
-            {prUnavailableText(unread)}
-            {unread.message ? ` ${unread.message}` : ''}
-          </Text>
-        )
-      )}
-      {saved && (
-        <Row justify="end">
-          <Button size="sm" variant="ghost" disabled={actions.bitbucket?.connecting} onPress={actions.onDisconnectBitbucket}>
-            Disconnect Bitbucket
-          </Button>
-        </Row>
-      )}
-    </Stack>
+    <Text size="xs" tone={prs.reason === 'failed' ? 'danger' : undefined} muted={prs.reason !== 'failed'}>
+      {prUnavailableText(prs)}
+      {prs.message ? ` ${prs.message}` : ''}
+    </Text>
   )
 }
 
-const TOKEN_PAGE = 'https://id.atlassian.com/manage-profile/security/api-tokens'
-const TOKEN_SCOPES = 'read:account, read:user:bitbucket, read:repository:bitbucket, read:pullrequest:bitbucket, write:pullrequest:bitbucket'
+/** PRs Bitbucket can't read until it's connected, or connected again. */
+const connectable = (prs: Extract<PrsView, { kind: 'unavailable' }>) =>
+  prs.host === 'Bitbucket' && (prs.reason === 'signed-out' || prs.reason === 'rejected')
 
-/** The form that saves a Bitbucket email and API token; or, with no key store, why there's none. */
-function ConnectBitbucket({ rejected, noKeyStore, actions }: { rejected: boolean; noKeyStore: boolean; actions: Actions }) {
-  if (noKeyStore) {
+/** One line near the top of a Bitbucket stack whose PRs need a connection, so a tall stack doesn't hide it. */
+function BitbucketStackCallout({ prs, onConnect }: { prs: PrsView | null; onConnect?: () => unknown }) {
+  if (!prs || prs.kind !== 'unavailable' || !connectable(prs)) return null
+  if (prs.noKeyStore) {
     return (
       <Callout tone="warning" title="Bitbucket can't be connected here">
         <Text size="sm">Orca has no key store on this system to keep a token in, so PRs and CI can't be read. Everything git does still works.</Text>
       </Callout>
     )
   }
-  const form = actions.bitbucket ?? NO_FORM
-  const ready = !form.connecting && form.email.trim() !== '' && form.token.trim() !== ''
+  const rejected = prs.reason === 'rejected'
   return (
-    <Callout tone={rejected ? 'danger' : 'neutral'} title={rejected ? 'Bitbucket rejected the saved token' : 'Connect Bitbucket to see PRs and CI'}>
+    <Callout tone={rejected ? 'danger' : 'warning'} title={rejected ? 'Bitbucket rejected the saved token' : "Bitbucket isn't connected"}>
+      <Row justify="between" align="center" gap="sm">
+        <Text size="sm">{rejected ? 'PRs and CI need a new token.' : 'PRs and CI need it. Restack, Update and Push work without it.'}</Text>
+        <Button size="sm" onPress={onConnect}>
+          {rejected ? 'Connect again' : 'Connect'}
+        </Button>
+      </Row>
+    </Callout>
+  )
+}
+
+/** Above the list: the stacks whose PRs Bitbucket won't read until it's connected, with the way to connect. */
+function BitbucketListCallout({ statuses, onConnect }: { statuses: Record<string, StackStatus>; onConnect?: () => unknown }) {
+  const needs = (reason: 'signed-out' | 'rejected') =>
+    Object.entries(statuses)
+      .filter(([, status]) => status.repos.some((r) => r.kind === 'unavailable' && r.host === 'Bitbucket' && r.reason === reason))
+      .map(([key]) => key)
+  const rejected = needs('rejected')
+  const keys = rejected.length ? rejected : needs('signed-out')
+  if (!keys.length) return null
+  return (
+    <Callout tone={rejected.length ? 'danger' : 'warning'} title={rejected.length ? 'Bitbucket rejected the saved token' : "Bitbucket isn't connected"}>
+      <Row justify="between" align="center" gap="sm">
+        <Text size="sm">{`PRs and CI can't be read for ${keys.join(', ')}.`}</Text>
+        <Button size="sm" onPress={onConnect}>
+          {rejected.length ? 'Connect again' : 'Connect'}
+        </Button>
+      </Row>
+    </Callout>
+  )
+}
+
+const TOKEN_PAGE = 'https://id.atlassian.com/manage-profile/security/api-tokens'
+const TOKEN_SCOPES = 'read:account, read:user:bitbucket, read:repository:bitbucket, read:pullrequest:bitbucket, write:pullrequest:bitbucket'
+
+/** The Atlassian page: the Bitbucket connection, checked with Bitbucket, and the Jira Cloud team ticket links go to. */
+function AtlassianPage({ page, actions }: { page: AtlassianPageState; actions: Actions }) {
+  const { status } = page
+  const jira = actions.jira ?? { team: '', draft: null, error: null }
+  const form = actions.bitbucket ?? NO_FORM
+  // Save waits for something to save: a Jira edit, or anything typed into Bitbucket's open form.
+  const changed = jira.draft !== null || (bitbucketFormOpen(page) && (form.email.trim() !== '' || form.token.trim() !== ''))
+  return (
+    <Stack gap="md">
+      <Row>
+        <Button size="sm" variant="ghost" disabled={actions.bitbucket?.connecting} onPress={actions.onCloseAtlassian}>
+          ← Back
+        </Button>
+      </Row>
+      <Heading>Atlassian</Heading>
       <Stack gap="sm">
-        <Text size="sm">{rejected ? 'Connect again with a new API token.' : 'Restack, Update and Push work without it.'}</Text>
-        <Input
-          label="Atlassian email"
-          value={form.email}
-          placeholder="you@example.com"
-          disabled={form.connecting}
-          onChange={(value) => actions.onBitbucketField?.('email', value)}
-        />
-        <Input
-          label="API token"
-          type="password"
-          value={form.token}
-          disabled={form.connecting}
-          onChange={(value) => actions.onBitbucketField?.('token', value)}
-          onSubmit={() => actions.onConnectBitbucket?.()}
-        />
-        <Text size="xs" muted>{`Scopes: ${TOKEN_SCOPES}.`}</Text>
-        {form.error && (
+        <Heading level={3}>Bitbucket</Heading>
+        <Text size="sm" muted>
+          PRs and CI for repos on bitbucket.org come from Bitbucket's API, with your Atlassian email and an API token. The token is kept in Orca's encrypted secrets and never shown again.
+        </Text>
+        {page.error && (
           <Text size="sm" tone="danger">
-            {form.error}
+            {page.error}
           </Text>
         )}
-        <Row justify="between" align="center">
-          <Button size="sm" variant="ghost" icon="open-external" tooltip="Atlassian's API token page" onPress={() => openExternal(TOKEN_PAGE)}>
-            Create a token
-          </Button>
-          <Button size="sm" disabled={!ready} onPress={actions.onConnectBitbucket}>
-            {form.connecting ? 'Connecting…' : 'Connect'}
-          </Button>
-        </Row>
+        {page.notice && (
+          <Callout tone="neutral" title="Disconnected">
+            <Text size="sm">{page.notice}</Text>
+          </Callout>
+        )}
+        {page.steps && <CheckList steps={page.steps} />}
+        {!page.steps && !status && !page.error && <Spinner label="Checking Bitbucket" />}
+        {!page.steps && status && <BitbucketAccount status={status} replacing={page.replacing} actions={actions} />}
       </Stack>
-    </Callout>
+      <JiraSection jira={jira} actions={actions} />
+      <Row justify="end">
+        <Button size="sm" disabled={!changed || !!page.steps} onPress={actions.onSaveAtlassian}>
+          {page.steps?.[0]?.id === 'check' ? 'Saving…' : 'Save'}
+        </Button>
+      </Row>
+    </Stack>
+  )
+}
+
+/** The Jira Cloud team: only the part before `.atlassian.net` is typed. */
+function JiraSection({ jira, actions }: { jira: JiraField; actions: Actions }) {
+  return (
+    <Stack gap="sm">
+      <Heading level={3}>Jira</Heading>
+      {/* A team name is short: the field stays narrow, with its fixed suffix beside it. */}
+      <Box direction="row" align="center" gap="sm">
+        <Box grow shrink minWidth={0} maxWidth={180}>
+          <Input
+            label="Jira team"
+            labelHidden
+            value={jira.draft ?? jira.team}
+            placeholder="your-team"
+            onChange={(value) => actions.onJiraField?.(value)}
+            onSubmit={() => actions.onSaveAtlassian?.()}
+          />
+        </Box>
+        <Text size="sm" muted>
+          .atlassian.net
+        </Text>
+      </Box>
+      {jira.error ? (
+        <Text size="sm" tone="danger">
+          {jira.error}
+        </Text>
+      ) : (
+        <Text size="xs" muted>
+          {jira.team
+            ? `A stack whose key is an issue key links to its ticket: PROJ-123 links to ${jira.team}.atlassian.net/browse/PROJ-123.`
+            : 'No ticket links. Set your Jira Cloud team and a stack whose key is an issue key links to its ticket.'}
+        </Text>
+      )}
+    </Stack>
+  )
+}
+
+function BitbucketAccount({ status, replacing, actions }: { status: BitbucketStatus; replacing: boolean; actions: Actions }) {
+  if (status.state === 'no-key-store') {
+    return (
+      <Callout tone="warning" title="Bitbucket can't be connected here">
+        <Text size="sm">Orca has no key store on this system to keep a token in, so PRs and CI can't be read. Everything git does still works.</Text>
+      </Callout>
+    )
+  }
+  if (status.state === 'signed-out') return <ConnectForm actions={actions} />
+  const saved = (
+    <Row gap="sm">
+      {status.state !== 'rejected' && !replacing && (
+        <Button size="sm" variant="outline" onPress={actions.onReplaceToken}>
+          Replace token
+        </Button>
+      )}
+      <Button size="sm" variant="ghost" tone="danger" disabled={actions.bitbucket?.connecting} onPress={actions.onDisconnectBitbucket}>
+        Disconnect
+      </Button>
+    </Row>
+  )
+  if (status.state === 'connected') {
+    return (
+      <Stack gap="md">
+        <Callout tone="success" title="Connected">
+          <Text size="sm">{`Connected as ${status.email}. A token is saved.`}</Text>
+        </Callout>
+        {saved}
+        {replacing && <ConnectForm actions={actions} />}
+      </Stack>
+    )
+  }
+  const rejected = status.state === 'rejected'
+  return (
+    <Stack gap="md">
+      <Callout tone={rejected ? 'danger' : 'warning'} title={rejected ? 'Bitbucket rejected the saved token' : "Couldn't check the saved token"}>
+        <Text size="sm">{rejected ? `The token saved for ${status.email} no longer works. Connect again with a new one.` : `A token is saved for ${status.email}. ${status.message}`}</Text>
+      </Callout>
+      {saved}
+      {(rejected || replacing) && <ConnectForm actions={actions} />}
+    </Stack>
+  )
+}
+
+/** The email and token fields: the token clears as Save sends it, and the worker saves both only once Bitbucket takes them. */
+function ConnectForm({ actions }: { actions: Actions }) {
+  const form = actions.bitbucket ?? NO_FORM
+  return (
+    <Stack gap="sm">
+      <Input
+        label="Atlassian email"
+        value={form.email}
+        placeholder="you@example.com"
+        disabled={form.connecting}
+        onChange={(value) => actions.onBitbucketField?.('email', value)}
+        onSubmit={() => actions.onSaveAtlassian?.()}
+      />
+      <Input
+        label="API token"
+        type="password"
+        value={form.token}
+        disabled={form.connecting}
+        onChange={(value) => actions.onBitbucketField?.('token', value)}
+        onSubmit={() => actions.onSaveAtlassian?.()}
+      />
+      <Text size="xs" muted>{`Scopes: ${TOKEN_SCOPES}.`}</Text>
+      {form.error && (
+        <Text size="sm" tone="danger">
+          {form.error}
+        </Text>
+      )}
+      <Row>
+        <Button size="sm" variant="ghost" icon="open-external" tooltip="Atlassian's API token page" onPress={() => openExternal(TOKEN_PAGE)}>
+          Create a token
+        </Button>
+      </Row>
+    </Stack>
   )
 }
 
@@ -2674,7 +2953,7 @@ function Body({
         onOpenAgent={actions.onOpenAgent}
         actions={actions}
       />
-      <PrsStatus prs={prs} actions={actions} />
+      <PrsStatus prs={prs} />
       {current.defaultBranch === null && (
         <Text size="xs" muted>
           No develop, main or master on origin.

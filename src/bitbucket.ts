@@ -67,7 +67,7 @@ export async function checkBitbucket(fetcher: Fetch, auth: BitbucketAuth): Promi
     return { ok: false, message: unreachable(error) }
   }
   if (response.ok) return { ok: true }
-  if (response.status === 401) return { ok: false, message: 'Bitbucket rejected that email and token. Check the email is your Atlassian one, or create a new token.' }
+  if (response.status === 401) return { ok: false, rejected: true, message: 'Bitbucket rejected that email and token. Check the email is your Atlassian one, or create a new token.' }
   return { ok: false, message: refusal(response.status, await response.text(), 'account for this token') }
 }
 

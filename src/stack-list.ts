@@ -63,7 +63,7 @@ export function authorSplit(authors: StackAuthors): string {
  */
 export function statusBadges(status: PrCounts | PrsUnread | undefined, mine = true): Badge[] | null {
   if (!status) return null
-  if (status.kind === 'unavailable') return [{ text: 'PRs unknown', tone: 'neutral' }]
+  if (status.kind === 'unavailable') return [{ text: UNREAD_PILL[status.reason ?? 'failed'] ?? 'PRs unknown', tone: 'neutral' }]
   if (mine && readyToCloseOut(status)) return [{ text: 'ready to close out', tone: 'success' }]
   const declined = status.host ? DECLINED_WORD[status.host] : 'declined'
   const pills: Badge[] = []
@@ -72,6 +72,13 @@ export function statusBadges(status: PrCounts | PrsUnread | undefined, mine = tr
   if (status.declined) pills.push({ text: `${status.declined} ${declined}`, tone: 'danger' })
   if (status.none) pills.push({ text: status.none === 1 ? '1 without a PR' : `${status.none} without PRs`, tone: 'neutral' })
   return pills
+}
+
+/** A pill for PRs that can't be read: why, when it's something the person can fix. */
+const UNREAD_PILL: Partial<Record<NonNullable<PrsUnread['reason']>, string>> = {
+  'signed-out': 'not connected',
+  rejected: 'token rejected',
+  'cli-missing': 'gh missing'
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`

@@ -257,8 +257,8 @@ function runLabel(running: boolean, stopped: boolean, forget: boolean): string {
   return forget ? 'Forget' : 'Close out'
 }
 
-/** The check's steps in order, each with the same ring as a row: waiting, spinning, ✓, or ! with why. */
-function CheckList({ steps }: { steps: CheckStep[] }) {
+/** The check's steps in order, each with the same ring as a row: waiting, spinning, ✓, or ! with why. Connect and Disconnect use it too. */
+export function CheckList({ steps }: { steps: CheckStep[] }) {
   return (
     <Stack gap="xs">
       {steps.map((step) => (

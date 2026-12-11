@@ -41,6 +41,15 @@ test("a stack's badge counts closed-unmerged PRs in their host's word", () => {
   assert.deepEqual(texts(ok({ open: 1, declined: 2, host: 'GitHub' })), ['1 open', '2 closed'])
 })
 
+test("a stack whose PRs can't be read says why on its pill when the reason is one you can fix", () => {
+  const unread = (reason?: 'signed-out' | 'rejected' | 'cli-missing' | 'failed') => statusBadges({ kind: 'unavailable', message: 'x', ...(reason && { reason }) })?.map((b) => b.text)
+  assert.deepEqual(unread('signed-out'), ['not connected'])
+  assert.deepEqual(unread('rejected'), ['token rejected'])
+  assert.deepEqual(unread('cli-missing'), ['gh missing'])
+  assert.deepEqual(unread('failed'), ['PRs unknown'])
+  assert.deepEqual(unread(), ['PRs unknown'])
+})
+
 test('ready stacks group first; the rest, loading ones included, after, each in list order', () => {
   const stacks = [summary('A-1'), summary('B-1'), summary('C-1')]
   const { ready, inProgress } = groupStacks(stacks, { 'B-1': ok({ merged: 2 }), 'C-1': ok({ open: 1 }) })
