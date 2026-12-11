@@ -1,4 +1,4 @@
-// Finds the stack the checked-out branch belongs to, using pr-and-notify's convention:
+// Finds the stack the checked-out branch belongs to, by the stacked-branch convention:
 // branches `<KEY>_<n>`, `_1` targets the default branch, `_n` targets `_<n-1>`, and a parent
 // that merged falls through to the default branch, whether or not origin kept it. A stack can start above `_1`
 // when its numbering carries on from another repo's stack for the same ticket: its lowest branch

@@ -18,7 +18,7 @@ export type NoWorkspace = {
  * the branch checked out where Restack would run, or null when no worktree has one checked out.
  */
 export type StackWithTicket = KeyedStack & {
-  /** The key's Jira ticket, when the key is an issue key and the toolkit names a site; null otherwise. */
+  /** The key's Jira ticket, when the key is an issue key and the Jira site setting names a site; null otherwise. */
   ticketUrl?: string | null
   /** Who wrote it, as the list counts it; null when your email can't be told, absent before it's read. */
   authors?: StackAuthors | null

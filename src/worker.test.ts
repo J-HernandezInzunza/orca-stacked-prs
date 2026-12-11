@@ -1,32 +1,39 @@
 // Runs src/worker.ts over a mock host whose focused workspace points at a fixture repo.
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
+import { afterEach, assert, hostError, mockHost as baseMockHost, mountWorker, test, type MockHostOptions } from 'orca/testing'
+import { makeFakeBitbucket, pr, type FakeBitbucket, type RawPr } from './testing/fake-bitbucket'
 import { ghPr, makeFakeGh, type FakeGh } from './testing/fake-gh'
-import { makeFakeToolkit, pr, type FakeToolkit } from './testing/fake-toolkit'
 import { changeOnOrigin, makeFixture, makeStack, mergeOnOrigin, type Fixture } from './testing/fixture'
 import type { CheckStep } from './protocol'
 import * as main from './worker'
 
 let f: Fixture
-let toolkit: FakeToolkit | null = null
+let bitbucket: FakeBitbucket | null = null
 let gh: FakeGh | null = null
-const savedBinDir = process.env.ATLASSIAN_BIN_DIR
-const savedSite = process.env.ATLASSIAN_SITE
 const savedPath = process.env.PATH
+const savedFetch = globalThis.fetch
 afterEach(() => {
   process.env.PATH = savedPath
-  if (savedSite === undefined) delete process.env.ATLASSIAN_SITE
-  else process.env.ATLASSIAN_SITE = savedSite
+  globalThis.fetch = savedFetch
   f?.cleanup()
-  toolkit?.cleanup()
-  toolkit = null
+  bitbucket = null
   gh?.cleanup()
   gh = null
-  if (savedBinDir === undefined) delete process.env.ATLASSIAN_BIN_DIR
-  else process.env.ATLASSIAN_BIN_DIR = savedBinDir
 })
+
+/** Bitbucket's API answering from `prs`, as the worker's `fetch`. */
+function useBitbucket(prs: RawPr[]): FakeBitbucket {
+  const fake = makeFakeBitbucket(prs)
+  globalThis.fetch = fake.fetch as typeof fetch
+  return fake
+}
+
+/** Every worker test's host is connected to Bitbucket, unless its secrets say otherwise. */
+const SIGNED_IN = { bitbucket: JSON.stringify({ email: 'jo@example.com', token: 'tok' }) }
+const mockHost = (options: MockHostOptions) =>
+  baseMockHost({ ...options, capabilities: [...(options.capabilities ?? []), 'secrets:own'], secrets: { ...SIGNED_IN, ...options.secrets } })
 
 const row = (overrides: Record<string, unknown> = {}) => ({
   id: 'ws-1',
@@ -39,8 +46,8 @@ const row = (overrides: Record<string, unknown> = {}) => ({
 })
 const context = { workspaceId: 'ws-1', branch: 'PROJ-1_2', displayName: 'PROJ-1', terminals: [] }
 
-async function stackFor(results: Record<string, unknown>) {
-  const host = mockHost({ capabilities: ['workspace:read', 'settings:own', 'storage:own'], results })
+async function stackFor(results: Record<string, unknown>, settings: Record<string, string> = {}) {
+  const host = mockHost({ capabilities: ['workspace:read', 'settings:own', 'storage:own'], results, settings })
   const worker = await mountWorker(main, { host })
   const view = await worker.request('stack.get')
   assert.deepEqual(worker.refusals, [])
@@ -48,9 +55,10 @@ async function stackFor(results: Record<string, unknown>) {
   return view
 }
 
-async function prsFor(key: string) {
+async function prsFor(key: string, secrets?: Record<string, string>) {
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
+    secrets,
     results: {
       'workspace.readContext': context,
       'workspace.list': { workspaces: [row()], truncated: false }
@@ -74,53 +82,31 @@ test('reads the stack of the focused workspace', async () => {
   assert.deepEqual(view.kind === 'stack' && view.entries.map((e) => e.branch), ['PROJ-1_1', 'PROJ-1_2'])
 })
 
-test("links a Jira-style key to its ticket on the toolkit's site: $ATLASSIAN_SITE, else its config", async () => {
+test('links a Jira-style key to its ticket on the Jira site setting, given as a host or a URL; no setting, no link', async () => {
   f = makeFixture()
   makeStack(f, 'PROJ-1', 2)
   const focused = {
     'workspace.readContext': context,
     'workspace.list': { workspaces: [row()], truncated: false }
   }
-  toolkit = makeFakeToolkit([])
-  process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
-  delete process.env.ATLASSIAN_SITE
-  writeFileSync(
-    join(toolkit.binDir, '_config.mjs'),
-    `export const loadConfig = (name) => (name === 'atlassian-toolkit' ? { account: { site: 'from-config.example' } } : {})`
-  )
-  const fromConfig = await stackFor(focused)
-  assert.equal(fromConfig.kind === 'stack' && fromConfig.ticketUrl, 'https://from-config.example/browse/PROJ-1')
-
-  process.env.ATLASSIAN_SITE = 'from-env.example'
-  const fromEnv = await stackFor(focused)
-  assert.equal(fromEnv.kind === 'stack' && fromEnv.ticketUrl, 'https://from-env.example/browse/PROJ-1')
-
-  delete process.env.ATLASSIAN_SITE
-  process.env.ATLASSIAN_BIN_DIR = '/nowhere'
-  const noToolkit = await stackFor(focused)
-  assert.equal(noToolkit.kind === 'stack' && noToolkit.ticketUrl, null, 'no toolkit, no site, no link')
-})
-
-test("the ticket link needs only the toolkit's Jira config, not its bitbucket.mjs", async () => {
-  f = makeFixture()
-  makeStack(f, 'PROJ-1', 2)
-  toolkit = makeFakeToolkit([])
-  unlinkSync(join(toolkit.binDir, 'bitbucket.mjs'))
-  writeFileSync(join(toolkit.binDir, '_config.mjs'), `export const loadConfig = () => ({ account: { site: 'jira-only.example' } })`)
-  process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
-  delete process.env.ATLASSIAN_SITE
-  const view = await stackFor({ 'workspace.readContext': context, 'workspace.list': { workspaces: [row()], truncated: false } })
-  assert.equal(view.kind === 'stack' && view.ticketUrl, 'https://jira-only.example/browse/PROJ-1')
+  const linked = await stackFor(focused, { jiraSite: 'acme.atlassian.net' })
+  assert.equal(linked.kind === 'stack' && linked.ticketUrl, 'https://acme.atlassian.net/browse/PROJ-1')
+  const pasted = await stackFor(focused, { jiraSite: ' https://acme.atlassian.net/ ' })
+  assert.equal(pasted.kind === 'stack' && pasted.ticketUrl, 'https://acme.atlassian.net/browse/PROJ-1')
+  const unset = await stackFor(focused)
+  assert.equal(unset.kind === 'stack' && unset.ticketUrl, null)
 })
 
 test('a key that is not a Jira issue key gets no ticket link', async () => {
   f = makeFixture()
   makeStack(f, 'stacked-prs', 2)
-  process.env.ATLASSIAN_SITE = 'from-env.example'
-  const view = await stackFor({
-    'workspace.readContext': { ...context, branch: 'stacked-prs_2' },
-    'workspace.list': { workspaces: [row({ branch: 'stacked-prs_2' })], truncated: false }
-  })
+  const view = await stackFor(
+    {
+      'workspace.readContext': { ...context, branch: 'stacked-prs_2' },
+      'workspace.list': { workspaces: [row({ branch: 'stacked-prs_2' })], truncated: false }
+    },
+    { jiraSite: 'acme.atlassian.net' }
+  )
   assert.equal(view.kind === 'stack' && view.ticketUrl, null)
 })
 
@@ -153,28 +139,23 @@ test('no focused workspace, an unmatched one, and one on another host', async ()
   )
 })
 
-test('reads the stack PRs from Bitbucket through the toolkit, using the origin remote', async () => {
+test("reads the stack PRs from Bitbucket's API, for the repo origin names", async () => {
   f = makeFixture()
   makeStack(f, 'PROJ-1', 2)
   f.git('remote', 'set-url', 'origin', 'git@ssh.bitbucket.org:team/the-repo.git')
-  toolkit = makeFakeToolkit([pr(5, 'PROJ-1_2', 'PROJ-1_1', 'OPEN', true)])
-  process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
+  bitbucket = useBitbucket([pr(5, 'PROJ-1_2', 'PROJ-1_1', 'OPEN', true)])
   const prs = await prsFor('PROJ-1')
   assert.equal(prs.kind, 'ok')
   assert.equal(prs.kind === 'ok' && prs.byBranch['PROJ-1_2']?.draft, true)
-  const args = toolkit.args() ?? []
-  assert.equal(args[args.indexOf('--workspace') + 1], 'team')
-  assert.equal(args[args.indexOf('--repo') + 1], 'the-repo')
+  assert.equal(bitbucket.calls[0]?.url.pathname, '/2.0/repositories/team/the-repo/pullrequests')
 })
 
-test('PRs are unavailable when origin is not Bitbucket or the toolkit is missing', async () => {
+test('PRs are unavailable when origin is on no known host, or Bitbucket is not connected', async () => {
   f = makeFixture()
   makeStack(f, 'PROJ-1', 1)
-  process.env.ATLASSIAN_BIN_DIR = '/nowhere'
   assert.deepEqual(await prsFor('PROJ-1'), { kind: 'unavailable', reason: 'no-host' })
   f.git('remote', 'set-url', 'origin', 'git@bitbucket.org:team/the-repo.git')
-  const prs = await prsFor('PROJ-1')
-  assert.equal(prs.kind === 'unavailable' && prs.reason, 'cli-missing')
+  assert.deepEqual(await prsFor('PROJ-1', { bitbucket: '' }), { kind: 'unavailable', reason: 'signed-out', host: 'Bitbucket' })
 })
 
 test('restacks and pushes the focused workspace through the worker', async () => {
@@ -526,8 +507,7 @@ test('stacks.status counts the PRs of every branch, and says why when they can\'
   await plain.deactivate()
 
   f.git('remote', 'set-url', 'origin', 'git@bitbucket.org:team/back.git')
-  toolkit = makeFakeToolkit([pr(1, 'PROJ-1_1', 'develop', 'MERGED'), pr(2, 'PROJ-1_2', 'PROJ-1_1', 'OPEN')])
-  process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
+  bitbucket = useBitbucket([pr(1, 'PROJ-1_1', 'develop', 'MERGED'), pr(2, 'PROJ-1_2', 'PROJ-1_1', 'OPEN')])
   const worker = await mountWorker(main, { host: mockHost({ capabilities: ['workspace:read', 'settings:own', 'storage:own'], results }) })
   assert.deepEqual(await worker.request('stacks.status', { key: 'PROJ-1' }), {
     kind: 'ok',
@@ -728,7 +708,6 @@ test('stack.update fetches and lands the stack on the new develop, posting progr
   f.git('push', '-q', 'origin', 'develop')
   f.git('update-ref', 'refs/remotes/origin/develop', seen)
   f.git('checkout', '-q', 'PROJ-1_2')
-  process.env.ATLASSIAN_BIN_DIR = '/nowhere'
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
     results: { 'workspace.readContext': context, 'workspace.list': { workspaces: [row()], truncated: false } }
@@ -897,9 +876,8 @@ test('repo.clean is false while the working tree has changes, and when there is 
   await nowhere.deactivate()
 })
 
-async function retargetWith(prs: unknown[], branch: string) {
-  toolkit = makeFakeToolkit(prs)
-  process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
+async function retargetWith(prs: RawPr[], branch: string) {
+  bitbucket = useBitbucket(prs)
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
     results: { 'workspace.readContext': context, 'workspace.list': { workspaces: [row()], truncated: false } }
@@ -916,10 +894,9 @@ test('pr.retarget points an open PR at the branch below, worked out from git, no
   f.git('remote', 'set-url', 'origin', 'git@bitbucket.org:team/the-repo.git')
   const result = await retargetWith([pr(54, 'PROJ-1_3', 'develop')], 'PROJ-1_3')
   assert.deepEqual(result, { ok: true, id: 54, destination: 'PROJ-1_2' })
-  const edit = toolkit!.calls().find((c) => c[1] === 'edit')
-  assert.ok(edit, 'edit called')
-  assert.equal(edit![edit!.indexOf('--dest') + 1], 'PROJ-1_2')
-  assert.equal(edit![2], '54')
+  const edit = bitbucket?.calls.find((c) => c.method === 'PUT')
+  assert.equal(edit?.url.pathname, '/2.0/repositories/team/the-repo/pullrequests/54')
+  assert.deepEqual((edit?.body as { destination: unknown }).destination, { branch: { name: 'PROJ-1_2' } })
 })
 
 test('pr.retarget refuses when there is nothing to fix or nowhere safe to point', async () => {
@@ -928,7 +905,7 @@ test('pr.retarget refuses when there is nothing to fix or nowhere safe to point'
   f.git('checkout', '-q', '-b', 'PROJ-1_3')
   f.commit('unpushed')
   f.git('remote', 'set-url', 'origin', 'git@bitbucket.org:team/the-repo.git')
-  const cases: [unknown[], string, RegExp][] = [
+  const cases: [RawPr[], string, RegExp][] = [
     [[pr(53, 'PROJ-1_2', 'PROJ-1_1')], 'PROJ-1_2', /already targets/],
     [[pr(52, 'PROJ-1_1', 'main', 'MERGED')], 'PROJ-1_1', /not open/],
     [[], 'PROJ-1_2', /no PR/i],
@@ -938,9 +915,7 @@ test('pr.retarget refuses when there is nothing to fix or nowhere safe to point'
     const result = await retargetWith(prs, branch)
     assert.equal(result.ok, false, branch)
     assert.match(result.ok ? '' : result.message, why)
-    assert.ok(!toolkit!.calls().some((c) => c[1] === 'edit'), 'no edit sent')
-    toolkit!.cleanup()
-    toolkit = null
+    assert.ok(!bitbucket?.calls.some((c) => c.method === 'PUT'), 'no edit sent')
   }
 })
 
@@ -994,12 +969,11 @@ test("closeout.plan reads every local repo with the key's branches, and every wo
     f.git('remote', 'set-url', 'origin', 'git@bitbucket.org:team/back.git')
     other.git('remote', 'set-url', 'origin', 'git@bitbucket.org:team/front.git')
     const tip = (fx: Fixture, ref: string) => fx.git('rev-parse', ref)
-    toolkit = makeFakeToolkit([
+    bitbucket = useBitbucket([
       pr(1, 'PROJ-1_1', 'develop', 'MERGED', false, tip(f, 'PROJ-1_1')),
       pr(2, 'PROJ-1_2', 'develop', 'MERGED', false, tip(f, 'PROJ-1_2')),
       pr(3, 'PROJ-1_3', 'develop', 'MERGED', false, tip(other, 'PROJ-1_3'))
     ])
-    process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
 
     const host = mockHost({
       capabilities: ['workspace:read', 'settings:own', 'storage:own'],
@@ -1150,8 +1124,7 @@ test("stacks.status counts each repo's PRs; one repo that can't be read leaves t
   const { other, host } = twoRepos()
   try {
     f.git('remote', 'set-url', 'origin', 'git@bitbucket.org:team/back.git')
-    toolkit = makeFakeToolkit([pr(1, 'PROJ-1_1', 'develop', 'MERGED'), pr(2, 'PROJ-1_2', 'PROJ-1_1', 'OPEN')])
-    process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
+    bitbucket = useBitbucket([pr(1, 'PROJ-1_1', 'develop', 'MERGED'), pr(2, 'PROJ-1_2', 'PROJ-1_1', 'OPEN')])
     const worker = await mountWorker(main, { host })
     const status = await worker.request('stacks.status', { key: 'PROJ-1' })
     await worker.deactivate()
@@ -1196,7 +1169,6 @@ test('Restack, Push and the clean check act in the named repo, whichever is focu
 test("closeout.plan isn't offered when a repo's PRs can't be read, and needs the key's branches", async () => {
   f = makeFixture()
   makeStack(f, 'PROJ-1', 1)
-  process.env.ATLASSIAN_BIN_DIR = '/nowhere'
   const results = {
     'workspace.readContext': context,
     'workspace.list': { workspaces: [row()], truncated: false },
@@ -1232,8 +1204,7 @@ test('closeout.check fetches each repo first; a repo that fails to fetch is repo
   f.git('checkout', '-q', '-b', 'PROJ-1_2')
   // A path that still reads as a Bitbucket remote, but can't be fetched.
   f.git('remote', 'set-url', 'origin', '/nowhere/bitbucket.org/team/back.git')
-  toolkit = makeFakeToolkit([pr(1, 'PROJ-1_1', 'develop', 'MERGED', false, merged), pr(2, 'PROJ-1_2', 'develop', 'DECLINED')])
-  process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
+  bitbucket = useBitbucket([pr(1, 'PROJ-1_1', 'develop', 'MERGED', false, merged), pr(2, 'PROJ-1_2', 'develop', 'DECLINED')])
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
     settings: { orcaCli: true },
@@ -1324,13 +1295,12 @@ test('closeout.delete re-checks each copy as Close out would before deleting it,
   const bare = f.git('remote', 'get-url', 'origin')
   f.git('remote', 'set-url', 'origin', 'git@bitbucket.org:team/back.git')
   f.git('remote', 'set-url', '--push', 'origin', bare)
-  toolkit = makeFakeToolkit([
+  bitbucket = useBitbucket([
     pr(1, 'PROJ-1_1', 'develop', 'MERGED', false, tip1),
     pr(2, 'PROJ-1_2', 'PROJ-1_1', 'DECLINED', false, tip2),
     pr(3, 'PROJ-1_3', 'develop', 'MERGED'),
     pr(7, 'hotfix', 'PROJ-1_1', 'OPEN')
   ])
-  process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
     results: {
@@ -1366,8 +1336,7 @@ test('closeout.delete with anyway deletes a local copy kept for commits the PR d
   const bare = f.git('remote', 'get-url', 'origin')
   f.git('remote', 'set-url', 'origin', 'git@bitbucket.org:team/back.git')
   f.git('remote', 'set-url', '--push', 'origin', bare)
-  toolkit = makeFakeToolkit([pr(1, 'PROJ-1_1', 'develop', 'MERGED', false, merged)])
-  process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
+  bitbucket = useBitbucket([pr(1, 'PROJ-1_1', 'develop', 'MERGED', false, merged)])
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
     results: {
@@ -1398,8 +1367,7 @@ test('closeout.delete never deletes an origin copy anyway', async () => {
   const bare = f.git('remote', 'get-url', 'origin')
   f.git('remote', 'set-url', 'origin', 'git@bitbucket.org:team/back.git')
   f.git('remote', 'set-url', '--push', 'origin', bare)
-  toolkit = makeFakeToolkit([pr(1, 'PROJ-1_1', 'develop', 'MERGED', false, merged)])
-  process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
+  bitbucket = useBitbucket([pr(1, 'PROJ-1_1', 'develop', 'MERGED', false, merged)])
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
     results: {
@@ -1427,12 +1395,11 @@ test('closeout.release moves a clean workspace and the main folder off their bra
   const bare = f.git('remote', 'get-url', 'origin')
   f.git('remote', 'set-url', 'origin', 'git@bitbucket.org:team/back.git')
   f.git('remote', 'set-url', '--push', 'origin', bare)
-  toolkit = makeFakeToolkit([
+  bitbucket = useBitbucket([
     pr(1, 'PROJ-1_1', 'develop', 'MERGED', false, tip1),
     pr(2, 'PROJ-1_2', 'PROJ-1_1', 'MERGED', false, tip2),
     pr(3, 'PROJ-1_3', 'PROJ-1_2', 'MERGED', false, tip('PROJ-1_3'))
   ])
-  process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
     results: {
@@ -1564,10 +1531,9 @@ test('with the orca CLI setting off, Close out marks nothing Completed and remov
   const tip2 = f.git('rev-parse', 'PROJ-1_2')
   f.git('checkout', '-q', 'develop')
   const wt2 = f.worktree('PROJ-1_2')
-  // Reads as Bitbucket, so the fake toolkit answers for PRs; the fetch fails and the plan stands.
+  // Reads as Bitbucket, so the fake API answers for PRs; the git fetch fails and the plan stands.
   f.git('remote', 'set-url', 'origin', '/nowhere/bitbucket.org/team/back.git')
-  toolkit = makeFakeToolkit([pr(1, 'PROJ-1_1', 'develop', 'MERGED', false, merged), pr(2, 'PROJ-1_2', 'develop', 'MERGED', false, tip2)])
-  process.env.ATLASSIAN_BIN_DIR = toolkit.binDir
+  bitbucket = useBitbucket([pr(1, 'PROJ-1_1', 'develop', 'MERGED', false, merged), pr(2, 'PROJ-1_2', 'develop', 'MERGED', false, tip2)])
   const calls = fakeOrcaOnPath()
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],

@@ -1,10 +1,17 @@
-// Bitbucket PR state for a stack, read through the atlassian-toolkit's bitbucket.mjs (its config and
-// token; this plugin keeps none). One `pr list --ci` call per stack; the only write is retargeting a PR.
-// Behind pr-host.ts: this only translates the toolkit's JSON into its shapes.
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+// Bitbucket PR state for a stack, from Bitbucket Cloud's REST API with the email and API token the person
+// connected. One list query per stack, plus each open PR's CI; the only write is retargeting a PR.
+// Behind pr-host.ts: this only translates Bitbucket's JSON into its shapes.
 import type { HostPr, PrCi, PrHost, PrState } from './pr-host'
-import type { Runner } from './run'
+
+export type Fetch = (input: string | URL, init?: RequestInit) => Promise<Response>
+
+/** What Connect Bitbucket saves: the Atlassian account email and a scoped Bitbucket API token. */
+export type BitbucketAuth = { email: string; token: string }
+
+const API = 'https://api.bitbucket.org/2.0'
+
+/** At most this many of a key's PRs are read: far past any stack. */
+const LIST_LIMIT = 100
 
 /** `git@ssh.bitbucket.org:ws/repo.git` (and ssh://, https:// forms) → { workspace, repo }; null when not Bitbucket. */
 export function parseBitbucketRemote(url: string): { workspace: string; repo: string } | null {
@@ -12,88 +19,176 @@ export function parseBitbucketRemote(url: string): { workspace: string; repo: st
   return match ? { workspace: match[1], repo: match[2] } : null
 }
 
-/** Where pr-and-notify finds the toolkit: `$ATLASSIAN_BIN_DIR`, else the installed skill. */
-export function findToolkit(env: Record<string, string | undefined>, home: string): string | null {
-  const dir = env.ATLASSIAN_BIN_DIR || join(home, '.claude', 'skills', 'atlassian-toolkit', 'bin')
-  const bin = join(dir, 'bitbucket.mjs')
-  return existsSync(bin) ? bin : null
+/** The saved credentials, or null when there are none or they aren't an email and a token. */
+export function readBitbucketAuth(saved: string | null): BitbucketAuth | null {
+  if (!saved) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(saved)
+  } catch {
+    return null
+  }
+  const { email, token } = (parsed ?? {}) as { email?: unknown; token?: unknown }
+  if (typeof email !== 'string' || typeof token !== 'string' || !email || !token) return null
+  return { email, token }
 }
 
 type Remote = { workspace: string; repo: string }
+type Failed = { ok: false; message: string }
+type Called = { ok: true; json: unknown } | Failed
 
-const NOT_JSON = "bitbucket.mjs didn't print the JSON expected."
+type RawPr = {
+  id?: number
+  title?: string
+  description?: string
+  state?: string
+  draft?: boolean
+  links?: { html?: { href?: string } }
+  source?: { branch?: { name?: string }; commit?: { hash?: string } | null }
+  destination?: { branch?: { name?: string } }
+  reviewers?: { uuid?: string }[]
+}
+type RawStatus = { state?: string; url?: string }
+type Page<T> = { values?: T[]; next?: string }
 
-/** The Bitbucket host for one repo, through the toolkit's `bitbucket.mjs`. */
-export function bitbucketHost(run: Runner, bin: string, { workspace, repo }: Remote): PrHost {
-  /** One toolkit call's JSON, or why there's none: its stderr, or output that isn't JSON. */
-  const call = async (args: string[]): Promise<{ ok: true; json: unknown } | { ok: false; message: string }> => {
-    const result = await run(bin, args)
-    if (result.code !== 0) return { ok: false, message: result.stderr || `bitbucket.mjs exited ${result.code}` }
+const NOT_JSON = "Bitbucket's answer wasn't the JSON expected."
+
+/** The Bitbucket host for one repo. */
+export function bitbucketHost(fetcher: Fetch, auth: BitbucketAuth, { workspace, repo }: Remote): PrHost {
+  const headers = { Authorization: `Basic ${btoa(`${auth.email}:${auth.token}`)}`, Accept: 'application/json' }
+  const repoUrl = `${API}/repositories/${encodeURIComponent(workspace)}/${encodeURIComponent(repo)}`
+
+  /** One API call's JSON, or why there's none, in words that say what to do. */
+  const call = async (url: string, init: RequestInit = {}): Promise<Called> => {
+    let response: Response
     try {
-      return { ok: true, json: JSON.parse(result.stdout) }
+      response = await fetcher(url, { ...init, headers: { ...headers, ...init.headers } })
+    } catch (error) {
+      return { ok: false, message: `Couldn't reach Bitbucket: ${error instanceof Error ? error.message : String(error)}.` }
+    }
+    const text = await response.text()
+    if (!response.ok) return { ok: false, message: refusal(response.status, text, `${workspace}/${repo}`) }
+    try {
+      return { ok: true, json: JSON.parse(text) }
     } catch {
       return { ok: false, message: NOT_JSON }
     }
   }
-  const where = ['--repo', repo, '--workspace', workspace]
+
+  /** Every value across the pages from `url`, following `next`, up to `limit`. */
+  const collect = async <T,>(url: string, limit: number): Promise<{ ok: true; values: T[] } | Failed> => {
+    const values: T[] = []
+    let next: string | undefined = url
+    while (next && values.length < limit) {
+      const page = await call(next)
+      if (!page.ok) return page
+      const { values: more, next: after } = (page.json ?? {}) as Page<T>
+      if (!Array.isArray(more)) return { ok: false, message: NOT_JSON }
+      values.push(...more)
+      next = after
+    }
+    return { ok: true, values: values.slice(0, limit) }
+  }
+
+  const pullRequests = (q: string) => `${repoUrl}/pullrequests?${new URLSearchParams({ q, sort: '-updated_on', pagelen: '50' })}`
+
+  /** CI on an open PR's head commit; UNKNOWN when its statuses can't be read, so one PR can't fail the list. */
+  const headCi = async (commit: string): Promise<PrCi> => {
+    const statuses = await collect<RawStatus>(`${repoUrl}/commit/${encodeURIComponent(commit)}/statuses?pagelen=100`, Infinity)
+    return statuses.ok ? readCi(statuses.values) : { rollup: 'UNKNOWN', url: null }
+  }
 
   return {
     name: 'Bitbucket',
 
     async list(key) {
-      // `~` is "contains", so other keys' branches can come back; byBranch drops them. With a query the
-      // toolkit's --state is ignored, so the states are in the query itself.
-      const query = `source.branch.name ~ "${key}_" AND (state = "OPEN" OR state = "MERGED" OR state = "DECLINED")`
-      const listed = await call(['pr', 'list', ...where, '--query', query, '--limit', '100', '--ci', '--json'])
+      // `~` is "contains", so other keys' branches can come back; byBranch drops them. Bitbucket ignores
+      // the state parameter once there's a query, so the states are in the query itself.
+      const listed = await collect<RawPr>(pullRequests(`source.branch.name ~ "${key}_" AND (state = "OPEN" OR state = "MERGED" OR state = "DECLINED")`), LIST_LIMIT)
       if (!listed.ok) return listed
-      if (!Array.isArray(listed.json)) return { ok: false, message: NOT_JSON }
-      // Newest first from the toolkit (`sort=-updated_on`).
-      const prs = (listed.json as Array<Record<string, unknown>>).map(
-        (pr): HostPr => ({
-          id: Number(pr.id),
-          url: String(pr.url ?? ''),
-          title: String(pr.title ?? ''),
-          state: readState(pr.state),
-          draft: pr.draft === true,
-          destination: String(pr.destinationBranch ?? ''),
-          sourceCommit: typeof pr.sourceCommit === 'string' && pr.sourceCommit ? pr.sourceCommit : null,
-          ci: readCi(pr.ci),
-          host: 'Bitbucket',
-          source: String(pr.sourceBranch ?? '')
+      const prs = await Promise.all(
+        listed.values.map(async (raw): Promise<HostPr> => {
+          const pr = readPr(raw)
+          // A merged or declined PR's last build is history.
+          const ci = pr.state === 'OPEN' && pr.sourceCommit ? await headCi(pr.sourceCommit) : null
+          return { ...pr, ci }
         })
       )
       return { ok: true, prs }
     },
 
     async openInto(branch) {
-      const listed = await call(['pr', 'list', ...where, '--dest', branch, '--state', 'OPEN', '--json'])
+      const listed = await collect<RawPr>(pullRequests(`destination.branch.name = "${branch}" AND state = "OPEN"`), LIST_LIMIT)
       if (!listed.ok) return listed
-      if (!Array.isArray(listed.json)) return { ok: false, message: NOT_JSON }
-      const prs = listed.json as Array<{ id?: unknown; destinationBranch?: unknown }>
-      return { ok: true, ids: prs.filter((pr) => pr.destinationBranch === branch).map((pr) => Number(pr.id)) }
+      const into = listed.values.filter((raw) => raw.destination?.branch?.name === branch && raw.state === 'OPEN')
+      return { ok: true, ids: into.map((raw) => Number(raw.id)) }
     },
 
     async retarget(id, destination) {
-      // The id goes right after `edit`: the toolkit reads any word after a --flag as that flag's value.
-      // `pr edit` keeps the reviewers and the text.
-      const edited = await call(['pr', 'edit', String(id), ...where, '--dest', destination, '--json'])
+      // Bitbucket's PUT replaces the whole PR, so it carries the title, description and reviewers it has.
+      const url = `${repoUrl}/pullrequests/${id}`
+      const current = await call(url)
+      if (!current.ok) return current
+      const pr = (current.json ?? {}) as RawPr
+      if (pr.state !== 'OPEN') return { ok: false, message: `PR #${id} is ${String(pr.state ?? 'not open').toLowerCase()}: only an open PR can be retargeted.` }
+      const body = {
+        title: pr.title ?? '',
+        description: pr.description ?? '',
+        reviewers: (pr.reviewers ?? []).map((r) => ({ uuid: r.uuid })),
+        destination: { branch: { name: destination } }
+      }
+      const edited = await call(url, { method: 'PUT', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } })
       if (!edited.ok) return edited
-      if (!edited.json || typeof edited.json !== 'object' || Array.isArray(edited.json)) return { ok: false, message: NOT_JSON }
-      const { destinationBranch } = edited.json as { destinationBranch?: unknown }
-      return { ok: true, destination: String(destinationBranch ?? destination) }
+      const moved = (edited.json ?? {}) as RawPr
+      return { ok: true, destination: moved.destination?.branch?.name ?? destination }
     }
+  }
+}
+
+function readPr(raw: RawPr): HostPr {
+  return {
+    id: Number(raw.id),
+    url: raw.links?.html?.href ?? '',
+    title: raw.title ?? '',
+    state: readState(raw.state),
+    draft: raw.draft === true,
+    destination: raw.destination?.branch?.name ?? '',
+    sourceCommit: raw.source?.commit?.hash || null,
+    ci: null,
+    host: 'Bitbucket',
+    source: raw.source?.branch?.name ?? ''
   }
 }
 
 /** Bitbucket's states; SUPERSEDED (never queried) counts as declined. */
 const readState = (state: unknown): PrState => (state === 'OPEN' || state === 'MERGED' ? state : 'DECLINED')
 
-function readCi(ci: unknown): PrCi | null {
-  if (!ci || typeof ci !== 'object') return null
-  const { rollup, statuses } = ci as { rollup: PrCi['rollup']; statuses?: Array<{ state?: string; url?: string | null }> }
-  const checks = statuses ?? []
-  const failing = checks.find((c) => c.state === 'FAILED' || c.state === 'STOPPED')
-  const running = checks.find((c) => c.state === 'INPROGRESS')
-  const shown = failing ?? running ?? checks[0]
+/**
+ * The rollup over the head's statuses and the check worth opening: the failing one, else the running one,
+ * else the first. STOPPED counts as failed: a cancelled build never went green.
+ */
+function readCi(statuses: RawStatus[]): PrCi {
+  const failing = statuses.find((s) => s.state === 'FAILED' || s.state === 'STOPPED')
+  const running = statuses.find((s) => s.state === 'INPROGRESS')
+  const shown = failing ?? running ?? statuses[0]
+  let rollup: PrCi['rollup'] = 'SUCCESSFUL'
+  if (statuses.length === 0) rollup = 'NONE'
+  else if (failing) rollup = 'FAILED'
+  else if (running) rollup = 'INPROGRESS'
   return { rollup, url: shown?.url ?? null }
+}
+
+/** What a refused call means for the person, by HTTP status. */
+function refusal(status: number, body: string, where: string): string {
+  if (status === 401) return 'Bitbucket rejected the saved token. Connect Bitbucket again with a new one.'
+  if (status === 403) return 'Bitbucket refused: the token is missing a scope. It needs read and write pull requests, read repositories and read account.'
+  if (status === 404) return `Bitbucket has no ${where}, or the token can't see it.`
+  if (status === 429) return 'Bitbucket is limiting requests. Try again in a minute.'
+  let detail = ''
+  try {
+    detail = (JSON.parse(body) as { error?: { message?: string } }).error?.message ?? ''
+  } catch {
+    detail = ''
+  }
+  return `Bitbucket answered ${status}${detail ? `: ${detail}` : ''}.`
 }

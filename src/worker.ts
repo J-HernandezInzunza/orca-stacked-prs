@@ -1,14 +1,13 @@
 // The plugin's worker: finds the focused workspace's folder, reads its stack from git and its PRs
 // from its origin's host (Bitbucket or GitHub). Orca transpiles this file when it loads: no build step.
 import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { readBitbucketAuth, type BitbucketAuth } from './bitbucket'
 import { prHost } from './hosts'
 import { DECLINED_WORD, KNOWN_HOSTS, readStackPrs, type HostName, type NoHost, type PrHost, type StackPrs } from './pr-host'
 import { deleteLocal, deleteOrigin, type DeleteResult } from './cleanup'
 import { gatherRepo, planCloseOut, planForget, planReleases, worktrees, type HoldReason, type ReleasePlan, type RepoFacts, type WorkspaceFacts } from './closeout'
-import { jiraSite, ticketUrl, toolkitDir } from './jira'
 import { findOrcaCli, markCompleted, removeWorkspace, type CliResult } from './orca-cli'
 import { runFile } from './run'
 import type { CheckStep, CloseOutCheck, DeleteCopy, Fix, NoWorkspace, PrsView, RepoStatus, RepoSummary, RetargetResult, StackAuthors, StackStatus, StackSummary, StackView } from './protocol'
@@ -50,8 +49,15 @@ async function focusedFolder(orca: OrcaWorkerApi): Promise<Folder> {
   return { path: workspace.path, id: workspace.id }
 }
 
-async function stackTicket(key: string): Promise<string | null> {
-  return ticketUrl(await jiraSite(process.env, toolkitDir(process.env, homedir())), key)
+/** `PROJ-123`. Stack keys that aren't issue keys (e.g. `stacked-prs`) get no link. */
+const ISSUE_KEY = /^[A-Z][A-Z0-9]+-\d+$/
+
+/** The key's ticket on the Jira site setting, given as a host or a pasted URL; null without one, or for a key that isn't an issue key. */
+async function stackTicket(orca: OrcaWorkerApi, key: string): Promise<string | null> {
+  const setting = await orca.settings.get('jiraSite')
+  const site = typeof setting === 'string' ? setting.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '') : ''
+  if (!site || !ISSUE_KEY.test(key)) return null
+  return `https://${site}/browse/${key}`
 }
 
 async function focusedStack(orca: OrcaWorkerApi): Promise<StackView> {
@@ -61,7 +67,7 @@ async function focusedStack(orca: OrcaWorkerApi): Promise<StackView> {
   if (stack.kind !== 'stack') return stack
   const home = await stackHome(orca, stack.key)
   const where = 'refused' in home ? { repo: basename(folder.path), repos: [basename(folder.path)] } : { repo: home.repo, repos: home.repos }
-  return { ...stack, ...where, ticketUrl: await stackTicket(stack.key), authors: await stackAuthors(orca, stack.key, folder.path) }
+  return { ...stack, ...where, ticketUrl: await stackTicket(orca, stack.key), authors: await stackAuthors(orca, stack.key, folder.path) }
 }
 
 /**
@@ -78,7 +84,7 @@ async function keyedStack(orca: OrcaWorkerApi, key: string, repo?: string): Prom
     ...stack,
     repo: home.repo,
     repos: home.repos,
-    ticketUrl: await stackTicket(key),
+    ticketUrl: await stackTicket(orca, key),
     authors: await stackAuthors(orca, key, home.path)
   }
 }
@@ -86,16 +92,32 @@ async function keyedStack(orca: OrcaWorkerApi, key: string, repo?: string): Prom
 async function stackPrs(orca: OrcaWorkerApi, key: string, repo?: string): Promise<PrsView> {
   const home = await stackHome(orca, key, repo)
   if ('refused' in home) return { kind: 'unavailable', reason: 'failed', message: home.refused }
-  return repoPrs(home.path, key)
+  return repoPrs(orca, home.path, key)
+}
+
+/** The Bitbucket credentials Connect Bitbucket saved; null before it, or when secrets can't be read. */
+async function bitbucketAuth(orca: OrcaWorkerApi): Promise<BitbucketAuth | null> {
+  try {
+    return readBitbucketAuth(await orca.secrets.get('bitbucket'))
+  } catch {
+    return null
+  }
 }
 
 /** The PR host of the repo at `path`, or why there's none. */
-const repoHost = (path: string) => prHost(runGit, path, process.env, homedir())
+const repoHost = async (orca: OrcaWorkerApi, path: string) => prHost(runGit, path, process.env, await bitbucketAuth(orca))
 
 const hasHost = (host: PrHost | NoHost): host is PrHost => !('kind' in host)
 
-async function repoPrs(path: string, key: string): Promise<StackPrs> {
-  const host = await repoHost(path)
+/** Why there's no host to ask, as a clause. */
+function whyNoHost(host: NoHost): string {
+  if (host.reason === 'cli-missing') return "gh isn't installed"
+  if (host.reason === 'signed-out') return "Bitbucket isn't connected"
+  return `origin isn't on ${KNOWN_HOSTS}`
+}
+
+async function repoPrs(orca: OrcaWorkerApi, path: string, key: string): Promise<StackPrs> {
+  const host = await repoHost(orca, path)
   return hasHost(host) ? readStackPrs(host, key) : host
 }
 
@@ -300,7 +322,7 @@ async function listStacks(orca: OrcaWorkerApi): Promise<{ stacks: StackSummary[]
 async function stackStatus(orca: OrcaWorkerApi, key: string): Promise<StackStatus> {
   const repos: RepoStatus[] = []
   for (const repo of await stackRepos(orca, key, await focusedPath(orca))) {
-    const prs = await repoPrs(repo.path, key)
+    const prs = await repoPrs(orca, repo.path, key)
     if (prs.kind !== 'ok') {
       repos.push({ repo: repo.name, kind: 'unavailable', message: unreadText(repo.name, prs) })
       continue
@@ -400,13 +422,11 @@ async function stackWorktree(orca: OrcaWorkerApi, key: string, repo?: string): P
   return { ...home, path, id: path === homePath && home.id ? home.id : await workspaceAt(orca, path) }
 }
 
-/** The CLI each host's PRs are read through. */
-const HOST_CLI: Record<HostName, string> = { Bitbucket: 'atlassian-toolkit', GitHub: 'gh' }
-
 /** Why a repo's PRs couldn't be read, as one sentence. */
 function unreadText(repo: string, prs: Extract<StackPrs, { kind: 'unavailable' }>): string {
   if (prs.reason === 'no-host') return `${repo} isn't on ${KNOWN_HOSTS}.`
-  if (prs.reason === 'cli-missing' && prs.host) return `${HOST_CLI[prs.host]} isn't installed, so ${repo}'s PRs can't be read.`
+  if (prs.reason === 'cli-missing') return `gh isn't installed, so ${repo}'s PRs can't be read.`
+  if (prs.reason === 'signed-out') return `Bitbucket isn't connected, so ${repo}'s PRs can't be read.`
   return `Couldn't read ${repo}'s PRs${prs.message ? `: ${prs.message}` : '.'}`
 }
 
@@ -453,7 +473,7 @@ async function closeOut(orca: OrcaWorkerApi, key: string, fetch: boolean, mode: 
     })
   )
   if (!forget) report({ ...prsStep, state: 'running' })
-  const allPrs = forget ? [] : await Promise.all(repos.map((repo) => repoPrs(repo.path, key)))
+  const allPrs = forget ? [] : await Promise.all(repos.map((repo) => repoPrs(orca, repo.path, key)))
   await fetching
   const unread = allPrs.flatMap((prs, index) => (prs.kind === 'ok' ? [] : [unreadText(repos[index].name, prs)]))
   const facts = await Promise.all(
@@ -591,7 +611,7 @@ async function deleteCopy(orca: OrcaWorkerApi, { key, repo: repoName, branch, si
   if (!repo || parseStackBranch(branch)?.key !== key) return refuse(`${branch} isn't part of ${key} in ${repoName}.`)
   if (mode === 'forget') return forgetCopy(orca, repo.path, key, branch, tip, anyway === true)
 
-  const prs = await repoPrs(repo.path, key)
+  const prs = await repoPrs(orca, repo.path, key)
   if (prs.kind !== 'ok') return refuse(`Couldn't read ${repoName}'s PRs, so nothing was deleted.`)
   const facts = await gatherRepo(runGit, { name: repo.name, path: repo.path, key, prs: prs.byBranch })
   const plan = planCloseOut(key, [facts], [])
@@ -614,10 +634,9 @@ async function deleteCopy(orca: OrcaWorkerApi, { key, repo: repoName, branch, si
   if (side === 'local') {
     result = await deleteLocal(runGit, repo.path, branch, tip)
   } else {
-    const host = await repoHost(repo.path)
+    const host = await repoHost(orca, repo.path)
     if (!hasHost(host)) {
-      const why = host.reason === 'cli-missing' ? `${HOST_CLI[host.host]} isn't installed` : `origin isn't on ${KNOWN_HOSTS}`
-      return refuse(`Can't check for PRs into ${branch} (${why}), so it was kept.`)
+      return refuse(`Can't check for PRs into ${branch} (${whyNoHost(host)}), so it was kept.`)
     }
     const into = await host.openInto(branch)
     if (!into.ok) return refuse(`Can't ask ${host.name} about PRs into ${branch}, so it was kept: ${into.message}`)
@@ -712,7 +731,7 @@ async function rebaseStack(orca: OrcaWorkerApi, key: string, repo: string | unde
   const place = await stackWorktree(orca, key, repo)
   if ('refused' in place) return { kind: 'refused', reason: 'no-stack', detail: place.refused }
   try {
-    const result = await handToAgent(orca, place, await rebase(place, await repoPrs(place.path, key)))
+    const result = await handToAgent(orca, place, await rebase(place, await repoPrs(orca, place.path, key)))
     orca.log(`${name} ${key} in ${place.path}: ${result.kind} ${JSON.stringify(result)}`)
     return result
   } catch (error) {
@@ -771,7 +790,7 @@ async function fixStack(orca: OrcaWorkerApi, key: string, repo: string | undefin
   if ('refused' in place) return { ok: false, message: place.refused }
   try {
     // Fold acts on a PR's state, so it gets the PRs fresh from the host, not the panel's.
-    const prs = fix === 'fold-merge' ? await repoPrs(place.path, key) : null
+    const prs = fix === 'fold-merge' ? await repoPrs(orca, place.path, key) : null
     const result = await FIXES[fix](runGit, place.path, branch, prs)
     orca.log(`${fix} ${branch} in ${place.path}: ${JSON.stringify(result)}`)
     return result
@@ -795,8 +814,11 @@ async function retargetBranch(orca: OrcaWorkerApi, key: string, repo: string | u
   const parentEntry = stack.entries.find((e) => e.branch === entry.parent)
   if (parentEntry && !parentEntry.onOrigin) return refuse(`${entry.parent} isn't on origin yet; push it first.`)
 
-  const host = await repoHost(home.path)
-  if (!hasHost(host)) return refuse(host.reason === 'no-host' ? `This repo's origin is not on ${KNOWN_HOSTS}.` : `${HOST_CLI[host.host]} not found.`)
+  const host = await repoHost(orca, home.path)
+  if (!hasHost(host)) {
+    const why = host.reason === 'no-host' ? `This repo's origin is not on ${KNOWN_HOSTS}.` : `Can't retarget: ${whyNoHost(host)}.`
+    return refuse(why)
+  }
   const prs = await readStackPrs(host, key)
   if (prs.kind !== 'ok') return refuse(prs.message ?? `${host.name} lookup failed.`)
   const pr = prs.byBranch[branch]
