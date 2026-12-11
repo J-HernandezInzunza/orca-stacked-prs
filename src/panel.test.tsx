@@ -874,6 +874,24 @@ test('Disconnect shows its step, then says it disconnected above the form it bri
   await view.unmount()
 })
 
+test('the Atlassian page stays open across a panel reload, and Back closes it for good', async () => {
+  const host = mockHost({
+    capabilities: ['workspace:read', 'storage:own'],
+    requests: {
+      'stack.get': () => ({ kind: 'standalone', branch: 'develop' }),
+      'stacks.list': () => ({ stacks: [], unmatched: [] }),
+      'bitbucket.status': { state: 'connected', email: 'jo@example.com' }
+    }
+  })
+  const view = await mount(panel, { host, persisted: { plugin: { atlassianOpen: true } } })
+  assert.ok(page(view), 'reopened where it was')
+  assert.ok(view.find({ type: 'Callout', label: 'Connected' }), 'and asked Bitbucket again')
+  await view.press({ type: 'Button', text: /Back/ })
+  assert.equal(view.persisted.plugin.atlassianOpen, false)
+  assert.ok(!JSON.stringify(view.persisted).includes('jo@example.com'), 'only whether it was open is kept')
+  await view.unmount()
+})
+
 test('an email with no token says both are needed, and saves the rest', async () => {
   const sent: unknown[] = []
   const view = await onList(() => ({ state: 'signed-out' }), { 'bitbucket.connect': (input: unknown) => (sent.push(input), { ok: true }) })

@@ -142,8 +142,8 @@ function prInfo(stack: ShowStack, part: Part, b: Branch): PrInfo | null {
   }
 }
 
-/** Whether Bitbucket is connected on this machine yet; gh always is. */
-type Moment = { bitbucket: boolean }
+/** Whether Bitbucket is connected on this machine yet (gh always is), and whether the Atlassian page is open. */
+type Moment = { bitbucket: boolean; atlassian: boolean }
 
 function prs(stack: ShowStack, part: Part, moment: Moment): PrsView {
   const host = HOSTS[part.repo]
@@ -217,8 +217,8 @@ function summary(stack: ShowStack, focus: string | null, now: number): StackSumm
  * This machine with the workspace on `focus`'s stack focused, or with none on a stack (the list). Bitbucket
  * is connected unless `bitbucket` is false: the listing's main images show nothing to fix.
  */
-export function showcase(focus: string | null, { bitbucket = true }: Partial<Moment> = {}): CheckScenario {
-  const moment = { bitbucket }
+export function showcase(focus: string | null, { bitbucket = true, atlassian = false }: Partial<Moment> = {}): CheckScenario {
+  const moment = { bitbucket, atlassian }
   const now = Date.now()
   const known = (key: string) => {
     const stack = stackOf(key)
@@ -227,6 +227,9 @@ export function showcase(focus: string | null, { bitbucket = true }: Partial<Mom
   }
   return {
     capabilities: ['workspace:read', 'storage:own'],
+    // The Jira team is set either way; the page itself is open only in its own images.
+    storage: { jiraTeam: 'acme' },
+    ...(atlassian && { persisted: { plugin: { atlassianOpen: true } } }),
     requests: {
       'stack.get': (input: { key?: string; repo?: string } | null) => {
         const key = input?.key ?? focus

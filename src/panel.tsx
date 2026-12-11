@@ -115,6 +115,8 @@ export type AtlassianPageState = {
   notice?: string
 }
 const atlassianPage = atom<AtlassianPageState | null>(null)
+/** The Atlassian page was open: a reloaded panel reopens it. Only the flag is kept, never what's in the form. */
+const atlassianOpen = atom('atlassianOpen', false, { persist: 'plugin' })
 /** The Jira Cloud team ticket links go to (`<team>.atlassian.net`); '' for no links. The worker reads it from storage. */
 const savedJiraTeam = atom('jiraTeam', '', { persist: 'storage' })
 /** The Jira field while it's edited (null shows what's saved), and why the last Save was refused. */
@@ -960,6 +962,7 @@ export function setup(ctx: PanelContext): void {
     clearInterval(ciPoll)
   })
   void refresh()
+  if (read(atlassianOpen)) void openAtlassian()
   // Orca sends the current workspace to each new subscriber first.
   ctx.subscriptions.push(on('workspace.changed', ({ context }) => void onWorkspaceChanged(context?.workspaceId ?? null)))
   ctx.subscriptions.push(
@@ -1478,6 +1481,7 @@ async function disconnectBitbucket(): Promise<void> {
 async function openAtlassian(): Promise<void> {
   update(bitbucketForm, (form) => ({ ...form, error: null }))
   set(jiraDraft, { draft: null, error: null })
+  set(atlassianOpen, true)
   set(atlassianPage, { status: null, replacing: false })
   await readBitbucketStatus()
 }
@@ -1527,6 +1531,7 @@ async function saveAtlassian(): Promise<void> {
 
 /** Back to what was on screen, read again: connecting or disconnecting changes what its PRs say, and the Jira team its link. */
 async function closeAtlassian(): Promise<void> {
+  set(atlassianOpen, false)
   set(atlassianPage, null)
   await refresh()
 }

@@ -36,7 +36,9 @@ const PANEL_SHOTS = [
   ['showcase-stack', 'light'],
   ['showcase-stack', 'dark'],
   ['showcase-repos', 'light'],
-  ['showcase-bitbucket', 'light']
+  ['showcase-bitbucket', 'light'],
+  ['showcase-atlassian', 'dark'],
+  ['showcase-atlassian-connected', 'dark']
 ]
 
 /** Each image: its file, its theme, its copy, and the panels it stages. Alt text and captions live in orca-plugin.json. */
@@ -73,6 +75,14 @@ const IMAGES = [
     lede: 'A ticket split across repos is one stack, with a tab per repo.',
     body: "Bitbucket connects once with an API token, checked with Bitbucket before it's saved. GitHub goes through gh.",
     panels: ['showcase-repos-light', 'showcase-bitbucket-light']
+  },
+  {
+    file: 'screenshot-atlassian.png',
+    theme: 'dark',
+    title: 'Connect once',
+    lede: 'Bitbucket and your Jira team, on one page with one Save.',
+    body: "The token is checked with Bitbucket before it's saved, kept in Orca's encrypted secrets, and never shown again.",
+    panels: ['showcase-atlassian-dark', 'showcase-atlassian-connected-dark']
   }
 ]
 

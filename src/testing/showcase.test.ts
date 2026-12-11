@@ -92,3 +92,14 @@ test("the connected machine has nothing to fix: every stack's PRs read, so the m
   const world = reads(null)
   for (const summary of world.list().stacks) assert.equal(world.status({ key: summary.key }).kind, 'ok', summary.key)
 })
+
+test("the Atlassian page's images agree with the machine: its Bitbucket state is the moment's, and the Jira team is set", () => {
+  for (const bitbucket of [true, false]) {
+    const scenario = showcase(null, { bitbucket, atlassian: true })
+    assert.deepEqual(scenario.persisted, { plugin: { atlassianOpen: true } })
+    assert.equal(scenario.storage?.jiraTeam, 'acme')
+    const status = (scenario.requests as Record<string, unknown>)['bitbucket.status'] as { state: string }
+    assert.equal(status.state, bitbucket ? 'connected' : 'signed-out')
+  }
+  assert.equal(showcase(null).persisted, undefined, 'other images open on the stacks')
+})
