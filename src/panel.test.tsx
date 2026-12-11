@@ -722,7 +722,9 @@ test('with no key store, says Bitbucket cannot be connected here, with no form',
 
 test("Create a token opens Atlassian's API token page", async () => {
   const view = await onBitbucket(() => signedOut)
-  await view.press({ type: 'Link', text: 'Create a token' })
+  const create = button(view, /^Create a token$/)
+  assert.equal(create?.props.icon, 'open-external', 'marked as opening the browser, like the PR and CI pills')
+  await view.press(create!)
   assert.deepEqual(view.host.callsOf('shell.openExternal'), [{ url: TOKEN_PAGE }])
   assert.deepEqual(view.refusals, [])
   await view.unmount()

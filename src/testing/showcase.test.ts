@@ -1,0 +1,87 @@
+// The showcase the listing images are drawn from: every read of it has to tell the same story, so one
+// image can't contradict another.
+import { assert, test } from 'orca/testing'
+import type { PrCounts, PrsView, StackStatus, StackSummary, StackView } from '../protocol'
+import { showcase } from './showcase'
+
+type Reads = {
+  list: () => { stacks: StackSummary[]; unmatched: string[] }
+  stack: (input: { key?: string; repo?: string }) => StackView
+  prs: (input: { key: string; repo?: string }) => PrsView
+  status: (input: { key: string }) => StackStatus
+}
+
+function reads(focus: string | null): Reads {
+  const requests = showcase(focus).requests as Record<string, (input?: unknown) => unknown>
+  return {
+    list: () => requests['stacks.list']() as ReturnType<Reads['list']>,
+    stack: (input) => requests['stack.get'](input) as StackView,
+    prs: (input) => requests['prs.get'](input) as PrsView,
+    status: (input) => requests['stacks.status'](input) as StackStatus
+  }
+}
+
+const counts = (status: PrCounts | { kind: 'unavailable' }) =>
+  status.kind === 'ok' ? { open: status.open, merged: status.merged, declined: status.declined, none: status.none } : 'unavailable'
+
+test("each listed stack's branches, repos and PR counts are what its own pages read", () => {
+  const world = reads(null)
+  const { stacks } = world.list()
+  assert.ok(stacks.length >= 5, 'enough stacks to fill the list')
+  for (const summary of stacks) {
+    const status = world.status({ key: summary.key })
+    const branches: string[] = []
+    const totals = { open: 0, merged: 0, declined: 0, none: 0 }
+    summary.repos.forEach((repo, i) => {
+      const view = world.stack({ key: summary.key, repo })
+      assert.equal(view.kind, 'stack', `${summary.key} in ${repo}`)
+      if (view.kind !== 'stack') return
+      assert.equal(view.repo, repo)
+      assert.deepEqual(view.repos, summary.repos)
+      assert.equal(summary.perRepo[i].branches, view.entries.length, `${summary.key} ${repo}: branch count`)
+      branches.push(...view.entries.map((e) => e.branch))
+
+      const prs = world.prs({ key: summary.key, repo })
+      const listed = status.repos.find((r) => r.repo === repo)
+      assert.ok(listed, `${summary.key}: status for ${repo}`)
+      if (prs.kind !== 'ok') {
+        assert.equal(listed!.kind, 'unavailable', `${summary.key} ${repo}: unread PRs read as unread in the list`)
+        return
+      }
+      const byState = { open: 0, merged: 0, declined: 0, none: 0 }
+      for (const entry of view.entries) {
+        const pr = prs.byBranch[entry.branch]
+        if (!pr) byState.none++
+        else if (pr.state === 'OPEN') byState.open++
+        else if (pr.state === 'MERGED') byState.merged++
+        else byState.declined++
+      }
+      assert.deepEqual(counts(listed!), byState, `${summary.key} ${repo}: the list's pills`)
+      for (const k of Object.keys(totals) as (keyof typeof totals)[]) totals[k] += byState[k]
+    })
+    assert.deepEqual([...branches].sort(), [...summary.branches].sort(), `${summary.key}: branches`)
+    if (status.repos.every((r) => r.kind === 'ok')) assert.deepEqual(counts(status), totals, `${summary.key}: totals`)
+  }
+})
+
+test('the focus picks the stack a workspace is on, and the list marks only that one', () => {
+  for (const focus of ['APP-51', 'APP-42', 'APP-57']) {
+    const world = reads(focus)
+    const view = world.stack({})
+    assert.equal(view.kind === 'stack' && view.key, focus)
+    assert.deepEqual(
+      world.list().stacks.filter((s) => s.focused).map((s) => s.key),
+      [focus]
+    )
+  }
+  const home = reads(null)
+  assert.equal(home.stack({}).kind, 'standalone', 'no focus: on develop, so the panel opens on the list')
+  assert.deepEqual(home.list().stacks.filter((s) => s.focused), [])
+})
+
+test("a stack page without a repo opens on the focused workspace's repo, and its PRs come from that repo's host", () => {
+  const world = reads('APP-42')
+  const view = world.stack({ key: 'APP-42' })
+  assert.equal(view.kind === 'stack' && view.repo, 'dashboard')
+  assert.equal(world.prs({ key: 'APP-57' }).kind, 'unavailable', 'APP-57 is on Bitbucket, not connected')
+})

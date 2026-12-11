@@ -2433,7 +2433,9 @@ function ConnectBitbucket({ rejected, noKeyStore, actions }: { rejected: boolean
           </Text>
         )}
         <Row justify="between" align="center">
-          <Link onPress={() => openExternal(TOKEN_PAGE)}>Create a token</Link>
+          <Button size="sm" variant="ghost" icon="open-external" tooltip="Atlassian's API token page" onPress={() => openExternal(TOKEN_PAGE)}>
+            Create a token
+          </Button>
           <Button size="sm" disabled={!ready} onPress={actions.onConnectBitbucket}>
             {form.connecting ? 'Connecting…' : 'Connect'}
           </Button>
