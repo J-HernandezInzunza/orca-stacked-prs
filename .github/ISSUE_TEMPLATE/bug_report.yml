@@ -1,0 +1,61 @@
+name: Bug report
+description: Something in Stacked PRs doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Don't paste tokens, or names from private repos you'd rather keep private. Describe the shape instead
+        (three branches, the second merged into the first, a workspace on the third, …).
+  - type: input
+    id: version
+    attributes:
+      label: Stacked PRs version
+      description: From Settings → Plugins, or the commit if you load it from a clone (`git rev-parse --short HEAD`).
+    validations:
+      required: true
+  - type: input
+    id: orca
+    attributes:
+      label: Orca version
+      description: "`orca --version`"
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: Where the repo's PRs live
+      options:
+        - GitHub
+        - Bitbucket Cloud
+        - Neither (git only)
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. A screenshot of the panel helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Plugin logs
+      description: "`orca plugin logs j-hernandezinzunza.stacked-prs` around the time it happened, if anything's there."
+      render: text
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Linux
+        - Windows

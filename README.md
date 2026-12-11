@@ -1,13 +1,21 @@
 # Stacked PRs
 
-[![CI](https://github.com/J-HernandezInzunza/orca-stacked-prs/actions/workflows/ci.yml/badge.svg)](https://github.com/J-HernandezInzunza/orca-stacked-prs/actions/workflows/ci.yml)
+See and keep stacked PR branches on their parents, in Orca's sidebar.
 
-An [Orca](https://orca.dev) plugin for stacked branches: a ticket's work split into `<KEY>_1`, `_2`, `_3`, each PR targeting the one below. The right sidebar shows every stack on this machine, and each stack's branches on their parents with their PRs and CI, from GitHub or Bitbucket. It restacks after a fix, updates from develop, pushes with a lease, and closes a stack out once it's merged.
+[![CI](https://github.com/J-HernandezInzunza/orca-stacked-prs/actions/workflows/ci.yml/badge.svg)](https://github.com/J-HernandezInzunza/orca-stacked-prs/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/tag/J-HernandezInzunza/orca-stacked-prs?label=release)](https://github.com/J-HernandezInzunza/orca-stacked-prs/tags)
+[![Orca 1.4.259+](https://img.shields.io/badge/orca-%3E%3D1.4.259-blue)](https://orca.dev)
+[![License: MIT](https://img.shields.io/github/license/J-HernandezInzunza/orca-stacked-prs)](LICENSE)
+[![Sponsor](https://img.shields.io/badge/sponsor-%E2%99%A5-ea4aaa)](https://github.com/sponsors/J-HernandezInzunza)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png">
   <img alt="The list of stacks beside a three-branch stack with open PRs and their CI." src="assets/screenshot-light.png">
 </picture>
+
+An [Orca](https://orca.dev) plugin for stacked branches: a ticket's work split into `<KEY>_1`, `_2`, `_3`, each PR targeting the one below. The right sidebar shows every stack on this machine, and each stack's branches on their parents with their PRs and CI, from GitHub or Bitbucket. It restacks after a fix, updates from develop, pushes with a lease, and closes a stack out once it's merged.
+
+**Status: early development** (0.1.0). Expect rough edges; [issues](https://github.com/J-HernandezInzunza/orca-stacked-prs/issues) are welcome.
 
 ## Install
 
@@ -71,26 +79,6 @@ It reads no PRs, marks nothing Completed, and never touches origin's branches or
 
 The worker runs `git` in the workspace's folder. Reading the stack never fetches; Fetch, Update, Push and the merged-PR fixes (Keep, Undo, Take origin's, Fold) do, and they rewrite or push branches. Close out deletes merged branches and marks workspaces Completed, and removes them when you tick it. It also reads the stack's PRs, can retarget one, and starts Claude Code in a terminal to resolve a rebase conflict.
 
-- `src/stack.ts`: stack discovery from git.
-- `src/restack.ts`: Restack, Update from develop, Push, and the merged-PR fixes.
-- `src/tree.ts`: turns the stack and its PRs into the panel's per-branch cards and badges, and a repo's tab (`repoTab`).
-- `src/stack-list.ts`: the stacks list: which stacks fold away as older, whose each stack is (`ownership`, with claims), how they group, and each card's pills and line, or lines per repo (`repoLine`).
-- `src/authors.ts`: counts a repo's stack commits by author, yours by `user.email` and the emails setting.
-- `src/closeout.ts`: Close out's plan: when it's offered, and what happens to each workspace and each copy of a branch, across every repo with the stack's key. Also Forget's plan (`planForget`), local copies only.
-- `src/closeout-view.ts`: when the toolbar offers Close out (`closable`, and `closeOutWait` for a stack's other repos), and how the review words each workspace and branch.
-- `src/closeout-panel.tsx`: Close out's view: the check, the review and the run, drawn from the panel's state.
-- `src/cleanup.ts`: deletes one local or origin copy of a branch, only at the tip Close out checked, and returns the command that restores it.
-- `src/orca-cli.ts`: marks a workspace Completed, or removes it after the repo's archive script, through the `orca` CLI, since the plugin API can't (see AGENTS.md).
-- `src/pr-host.ts`: the PR model the rest of the plugin reads, which of a host's PRs stands for each stack branch, and each host's words. No Node imports, so the panel reads it too.
-- `src/hosts.ts`: which PR host a repo's origin is on, and whether it can be reached: Bitbucket connected, gh installed.
-- `src/bitbucket.ts`: reads the stack's PRs with their CI, and retargets one, through Bitbucket Cloud's REST API.
-- `src/github.ts`: the same for GitHub, through `gh`.
-- `src/run.ts`: runs the executables the worker shells out to.
-- `src/worker.ts`: answers the panel's requests. Each names the stack by its key, and a per-repo one may name the repo; the worker reads it in that repo, else the focused folder's when it has the key, else the first of Orca's repos that does. A name no repo with the key has, or two repos share, is refused. Restack, Update and the fixes run in a worktree with one of the stack's branches checked out.
-- `src/panel.tsx`: the panel. Reloads on load, when shown again, on workspace change and on Refresh. Refresh, like a workspace's first look, fetches from origin and shows the stack as checking until the PRs read after the fetch land (Update waits for the fetch, and the base card says it's checking origin); a first look reads git before the fetch, so the stack, or the list when the workspace isn't on one, shows while it runs. The list's PRs are read alongside the fetch; after it, the list is read from git again and only stacks whose repos or branches it changed are read again, since their counts include origin's branches. Other reloads keep what's on screen until their answer does. After an action, its result shows and the buttons free once git is read again, without waiting on the PRs read after it. A workspace change follows the focus again. A stack in several repos also reads its other repos' tabs from git, and every repo's PRs for Close out.
-- `src/names.ts`: the `<KEY>_<n>` name rule, shared by the worker and the panel.
-- `src/protocol.ts`: the panel/worker contract.
-
 ## Restack or Update from develop
 
 Both rebase each branch above the lowest one onto its parent, moving only its own commits, so a fix on any branch reaches the ones above it. Update also fetches and moves the lowest branch onto `origin/develop`. Neither loses commits: a conflict aborts and puts every branch back, and nothing is pushed until Push.
@@ -110,25 +98,6 @@ Once every PR of a stack of yours is merged or declined, **Close out stack…** 
 
 Each step and each row shows a spinner while it runs, then ✓ or !. A step folds to one line once it's done, or from the start when it has nothing to do; one that keeps something stays open to say why. Once the run finishes, Back at the top is the only button left, and once nothing of the stack is left it goes to the list. The panel stays on the stack while its own workspace moves off it. It keeps a branch that's still checked out (uncommitted changes, a worktree Orca doesn't list, or no default branch to move to), has commits its PR didn't merge, moved since the check, or still has an open PR into it. A declined branch is deleted only if you tick **Delete anyway**. A failure stops the run; **Check again and retry** carries on from there.
 
-## Develop
+## Contributing
 
-```sh
-npm install                       # dev tooling only: typescript, @types/node
-npm test                          # orca plugin test .; discovery tests run against real throwaway repos (src/testing/fixture.ts)
-npm run typecheck                 # orca plugin types ., then tsc
-npm run check                     # renders each scenario in src/panel.check.ts
-npm run validate
-orca plugin dev watch .           # loads this folder into Orca; Ctrl-C unloads it
-orca plugin dev request . stack.get --json
-```
-
-### Listing images
-
-`assets/` holds the icon, cover and screenshots `orca-plugin.json` lists. They're drawn from the real panel on one invented machine (`src/testing/showcase.ts`, the `showcase-*` scenarios in `src/panel.check.ts`), so they agree with each other. After a UI change, regenerate them before tagging a release:
-
-```sh
-npm run shots                     # minimize Orca's window first; needs Chrome, Chromium or Edge
-npm run shots -- --stage-only     # restage the last panel shots, after editing the copy in tools/shots.mjs
-```
-
-The script checks each image against the listing's limits and fails on one that's over.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the dev loop, the rules and a map of the code. Security reports go through [SECURITY.md](SECURITY.md), not issues.
