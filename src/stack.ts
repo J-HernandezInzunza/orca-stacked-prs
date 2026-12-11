@@ -1,0 +1,394 @@
+// Finds the stack the checked-out branch belongs to, using pr-and-notify's convention:
+// branches `<KEY>_<n>`, `_1` targets the default branch, `_n` targets `_<n-1>`, and a parent
+// that merged falls through to the default branch, whether or not origin kept it. A stack can start above `_1`
+// when its numbering carries on from another repo's stack for the same ticket: its lowest branch
+// targets the default branch. Read-only: never fetches.
+import { execFile } from 'node:child_process'
+import { realpathSync, statSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { parseStackBranch } from './names'
+
+export type Git = (cwd: string, args: string[]) => Promise<{ code: number; stdout: string; stderr?: string }>
+
+export type ParentReason =
+  /** `_1`, or the lowest branch when nothing below it exists in this repo: targets the default branch. */
+  | 'default'
+  /** Targets the branch below it. */
+  | 'previous'
+  /** The branch below merged and is gone from origin, so it targets the default branch. */
+  | 'merged-previous'
+  /** The branch below isn't in this repo (another repo's part of the ticket), and this one is built on the next one down. */
+  | 'skipped'
+  /** The branch below is gone and not known to be merged; nothing is guessed. */
+  | 'missing'
+
+export type StackEntry = {
+  branch: string
+  position: number
+  parent: string | null
+  parentReason: ParentReason
+  /**
+   * With `skipped`: the numbers between this branch and its parent, none of them in this repo.
+   * With `merged-previous`: the numbers between this branch and the merged one below, when they skip.
+   */
+  skipped?: string[]
+  local: boolean
+  onOrigin: boolean
+  /** Commits on this branch not in its parent; null without a parent. */
+  ahead: number | null
+  /** Commits in its parent not on this branch; null without a parent. */
+  behind: number | null
+  /** Path of another worktree that has this branch checked out, or null. */
+  worktree: string | null
+  /** Local and origin differ, or origin doesn't have it yet. */
+  needsPush: boolean
+  /**
+   * Commits on origin's copy that the local branch lacks, as `<short id> <subject>`: what a push would
+   * overwrite. Merges, commits in the default branch, and rewritten copies of local commits (a rebase)
+   * don't count.
+   */
+  originOnly: string[]
+  /** Origin's copy of the parent branch has this branch in it: its PR merged into the parent, not the default branch. */
+  mergedInto: string | null
+  /**
+   * Every commit on it is already in origin's default branch (merged, or nothing of its own), as is or
+   * as the same change under another id (rebased or cherry-picked onto it, or a one-commit squash).
+   */
+  inDefault: boolean
+  /**
+   * A merge commit on origin's default branch brought this branch's tip in (Decision 5: merge commits),
+   * or every commit of its own landed there under another id.
+   */
+  merged: boolean
+}
+
+export type StackResult =
+  | { kind: 'none'; reason: 'detached' | 'not-a-repo' }
+  | { kind: 'standalone'; branch: string }
+  | {
+      kind: 'stack'
+      key: string
+      current: string
+      defaultBranch: string | null
+      /** When origin was last fetched here (ms), by the panel or anyone else; null if never. */
+      fetchedAt: number | null
+      entries: StackEntry[]
+    }
+
+/**
+ * A stack read by its key: the same, except `current` is the stack branch checked out here, or null
+ * when HEAD is on something else (the default branch, another stack, detached).
+ */
+export type KeyedStack = Omit<Extract<StackResult, { kind: 'stack' }>, 'current'> & { current: string | null }
+export type KeyedStackResult = { kind: 'none'; reason: 'not-a-repo' } | KeyedStack
+
+/**
+ * Non-merge commits in `theirs` that none of `ours` has, leaving out the default branch's and
+ * rewritten copies: a commit in `ours` with the same author, author date and subject is the same
+ * work moved by a rebase, whatever resolving a conflict did to its content.
+ */
+export async function commitsOnlyIn(git: Git, repo: string, theirs: string, ours: string[], defaultRef: string | null) {
+  const not = [...ours, ...(defaultRef ? [defaultRef] : [])].map((ref) => `^${ref}`)
+  const format = '--format=%h%x00%ae%x00%at%x00%s'
+  const listed = await git(repo, ['log', '--no-merges', '--abbrev=7', format, theirs, ...not])
+  if (listed.code !== 0 || !listed.stdout) return []
+  const mine = await git(repo, ['log', '--no-merges', format, ...ours, ...(defaultRef ? [`^${defaultRef}`] : [])])
+  const identity = (line: string) => line.split('\0').slice(1).join('\0')
+  const rewritten = new Set(mine.stdout.split('\n').map(identity))
+  return listed.stdout
+    .split('\n')
+    .filter((line) => !rewritten.has(identity(line)))
+    .map((line) => {
+      const [id, , , subject] = line.split('\0')
+      return `${id} ${subject}`
+    })
+}
+
+/**
+ * Where `branch`'s own commits start on `parent`: the newest commit on it that `parent` also has,
+ * as is or as a rewritten copy (same author, author date and subject, as a rebase keeps them).
+ * Null when they share nothing outside the default branch. Rebasing `upstream..branch` moves just
+ * its own commits, whatever happened to the parent since.
+ */
+export async function forkPoint(git: Git, repo: string, branch: string, parent: string, defaultRef: string | null) {
+  const not = defaultRef ? [`^${defaultRef}`] : []
+  const mine = await git(repo, ['log', '--format=%H%x00%ae%x00%at%x00%s', branch, ...not])
+  const theirs = await git(repo, ['log', '--format=%ae%x00%at%x00%s', parent, ...not])
+  if (mine.code !== 0 || theirs.code !== 0) return null
+  const shared = new Set(theirs.stdout.split('\n').filter(Boolean))
+  for (const line of mine.stdout.split('\n').filter(Boolean)) {
+    const [id, ...identity] = line.split('\0')
+    if (shared.has(identity.join('\0'))) return id
+  }
+  return null
+}
+
+export const DEFAULT_BRANCH_CANDIDATES = ['develop', 'main', 'master']
+
+export const runGit: Git = (cwd, args) =>
+  new Promise((resolve) => {
+    execFile('git', args, { cwd, encoding: 'utf8' }, (error, stdout, stderr) => {
+      const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0
+      resolve({ code, stdout: stdout.trim(), stderr: stderr.trim() })
+    })
+  })
+
+export { parseStackBranch }
+
+/**
+ * Without `key`, the stack checked out in `repo` (HEAD names it). With `key`, that key's stack in the
+ * repo, wherever HEAD is: rebasing still needs HEAD on the stack, so `current` says whether it is.
+ */
+export function discoverStack(git: Git, repo: string): Promise<StackResult>
+export function discoverStack(git: Git, repo: string, key: string): Promise<KeyedStackResult>
+export async function discoverStack(git: Git, repo: string, wanted?: string): Promise<StackResult | KeyedStackResult> {
+  const run = (...args: string[]) => git(repo, args)
+  const ok = async (...args: string[]) => (await run(...args)).code === 0
+  const hasRef = (ref: string) => ok('show-ref', '--verify', '--quiet', ref)
+
+  const head = await run('branch', '--show-current')
+  if (head.code !== 0) return { kind: 'none', reason: 'not-a-repo' }
+  const onHead = head.stdout ? parseStackBranch(head.stdout) : null
+  let key: string
+  let current: string | null
+  if (wanted !== undefined) {
+    key = wanted
+    current = onHead?.key === wanted ? head.stdout : null
+  } else {
+    if (!head.stdout) return { kind: 'none', reason: 'detached' }
+    if (!onHead) return { kind: 'standalone', branch: head.stdout }
+    key = onHead.key
+    current = head.stdout
+  }
+
+  let defaultBranch: string | null = null
+  for (const candidate of DEFAULT_BRANCH_CANDIDATES) {
+    if (await hasRef(`refs/remotes/origin/${candidate}`)) {
+      defaultBranch = candidate
+      break
+    }
+  }
+
+  const refs = await run(
+    'for-each-ref',
+    '--format=%(refname)',
+    `refs/heads/${key}_*`,
+    `refs/remotes/origin/${key}_*`
+  )
+  const local = new Set<number>()
+  const onOrigin = new Set<number>()
+  for (const ref of refs.stdout.split('\n').filter(Boolean)) {
+    const remote = ref.startsWith('refs/remotes/origin/')
+    const name = ref.replace(remote ? 'refs/remotes/origin/' : 'refs/heads/', '')
+    const branch = parseStackBranch(name)
+    if (!branch || branch.key !== key) continue
+    ;(remote ? onOrigin : local).add(branch.position)
+  }
+
+  const worktrees = await otherWorktrees(run, repo)
+  const branchName = (position: number) => `${key}_${position}`
+  // Local first: restacking works on local branches.
+  const refFor = (position: number) =>
+    local.has(position) ? `refs/heads/${branchName(position)}` : `refs/remotes/origin/${branchName(position)}`
+  const defaultRef = defaultBranch ? `refs/remotes/origin/${defaultBranch}` : null
+  // Tips that a merge commit on the default branch merged in: every parent after the first.
+  const mergedTips = new Set<string>()
+  if (defaultRef) {
+    const merges = await run('rev-list', '--merges', '--parents', '-n', '500', defaultRef)
+    for (const line of merges.stdout.split('\n').filter(Boolean)) {
+      for (const parent of line.split(' ').slice(2)) mergedTips.add(parent)
+    }
+  }
+
+  // In the default branch: an ancestor of it, or each of its own commits is there under another id
+  // (`git cherry` marks those `-`), which leaves it merged without a merge commit.
+  const landed = async (ref: string): Promise<'ancestor' | 'patch' | null> => {
+    if (defaultRef === null) return null
+    if (await ok('merge-base', '--is-ancestor', ref, defaultRef)) return 'ancestor'
+    const cherry = await run('cherry', defaultRef, ref)
+    if (cherry.code !== 0 || !cherry.stdout) return null
+    return cherry.stdout.split('\n').every((line) => line.startsWith('-')) ? 'patch' : null
+  }
+
+  // Merged: every copy there is (local, origin) has landed in the default branch. Origin may keep a merged
+  // branch (GitHub does unless the repo deletes them), so being on origin doesn't mean unmerged; but a
+  // copy with commits added after the merge does.
+  const merged = async (position: number) => {
+    const refs = [
+      local.has(position) && `refs/heads/${branchName(position)}`,
+      onOrigin.has(position) && `refs/remotes/origin/${branchName(position)}`
+    ].filter((ref): ref is string => !!ref)
+    for (const ref of refs) if ((await landed(ref)) === null) return false
+    return refs.length > 0
+  }
+
+  // Built on `lower`: it has one of lower's commits outside the default branch, as is or as a
+  // rewritten copy (lower was rebased since, and this branch wasn't).
+  const builtOn = async (lower: string, ref: string) => (await forkPoint(git, repo, ref, lower, defaultRef)) !== null
+
+
+  const tipOf = async (ref: string) => (await run('rev-parse', ref)).stdout
+  // Merged = a merge commit brought this tip in, and the branch had commits of its own
+  // (an empty branch shares its parent's tip, which may itself be a merged tip).
+  const mergedIn = async (ref: string, parentRef: string | null) => {
+    const tip = await tipOf(ref)
+    if (!mergedTips.has(tip)) return false
+    return parentRef === null || (await tipOf(parentRef)) !== tip
+  }
+
+  const positions = [...new Set([...local, ...onOrigin])].sort((a, b) => a - b)
+  const entries: StackEntry[] = []
+  for (const position of positions) {
+    const branch = branchName(position)
+    let parent: string | null = null
+    let parentRef: string | null = null
+    let parentReason: ParentReason = 'missing'
+    let skipped: string[] | undefined
+    // With merged-previous, the merged branch it was built on: an empty branch shares that one's tip.
+    let builtOnRef: string | null = null
+
+    if (position === positions[0] && !local.has(position - 1) && !onOrigin.has(position - 1)) {
+      parent = defaultBranch
+      parentRef = defaultRef
+      parentReason = defaultBranch ? 'default' : 'missing'
+    } else {
+      const below = position - 1
+      const belowOnOrigin = onOrigin.has(below)
+      const belowMerged = await merged(below)
+      if (belowMerged) {
+        parent = defaultBranch
+        parentRef = defaultRef
+        parentReason = 'merged-previous'
+        builtOnRef = refFor(below)
+      } else if (belowOnOrigin || local.has(below)) {
+        parent = branchName(below)
+        parentRef = refFor(below)
+        parentReason = 'previous'
+      } else {
+        // A gap: the numbers carry on in another repo. Built on the next branch down means it's the parent.
+        const lower = positions.filter((p) => p < position).pop()
+        // Once that branch merges, the shared commits are in the default branch, so it falls through
+        // like merged-previous does.
+        const lowerMerged = lower !== undefined && (await merged(lower))
+        if (lowerMerged) {
+          parent = defaultBranch
+          parentRef = defaultRef
+          parentReason = 'merged-previous'
+          builtOnRef = refFor(lower)
+          skipped = range(lower + 1, position).map(branchName)
+        } else if (lower !== undefined && (await builtOn(refFor(lower), refFor(position)))) {
+          parent = branchName(lower)
+          parentRef = refFor(lower)
+          parentReason = 'skipped'
+          skipped = range(lower + 1, position).map(branchName)
+        }
+      }
+    }
+
+    let ahead: number | null = null
+    let behind: number | null = null
+    if (parentRef) {
+      const counts = await run('rev-list', '--left-right', '--count', `${parentRef}...${refFor(position)}`)
+      if (counts.code === 0) {
+        const [left, right] = counts.stdout.split(/\s+/).map(Number)
+        behind = left
+        ahead = right
+      }
+    }
+
+    const inDefaultAs = await landed(refFor(position))
+    const inDefault = inDefaultAs !== null
+    // A branch already in the default branch has nothing to push, even once origin deletes it.
+    let needsPush = false
+    let originOnly: string[] = []
+    if (local.has(position) && !inDefault) {
+      const localTip = await run('rev-parse', `refs/heads/${branch}`)
+      const originTip = onOrigin.has(position) ? await run('rev-parse', `refs/remotes/origin/${branch}`) : null
+      needsPush = !originTip || originTip.stdout !== localTip.stdout
+      if (originTip && needsPush) {
+        originOnly = await commitsOnlyIn(git, repo, `refs/remotes/origin/${branch}`, [`refs/heads/${branch}`], defaultRef)
+      }
+    }
+
+    // Merged into the parent on origin: origin's parent has this tip, the local parent doesn't (an
+    // empty branch shares its parent's tip, which proves nothing).
+    let mergedInto: string | null = null
+    const parentPosition = parent === null ? null : parseStackBranch(parent)?.position
+    if (
+      parent !== null &&
+      parentPosition != null &&
+      parent !== defaultBranch &&
+      local.has(position) &&
+      local.has(parentPosition) &&
+      onOrigin.has(parentPosition) &&
+      !inDefault &&
+      (await ok('merge-base', '--is-ancestor', `refs/heads/${branch}`, `refs/remotes/origin/${parent}`)) &&
+      !(await ok('merge-base', '--is-ancestor', `refs/heads/${branch}`, `refs/heads/${parent}`))
+    ) {
+      mergedInto = parent
+    }
+
+    entries.push({
+      branch,
+      position,
+      parent,
+      parentReason,
+      ...(skipped ? { skipped } : {}),
+      local: local.has(position),
+      onOrigin: onOrigin.has(position),
+      ahead,
+      behind,
+      worktree: worktrees.get(branch) ?? null,
+      needsPush,
+      originOnly,
+      mergedInto,
+      inDefault,
+      merged: inDefaultAs === 'patch' || (inDefaultAs === 'ancestor' && (await mergedIn(refFor(position), builtOnRef ?? parentRef)))
+    })
+  }
+
+  return { kind: 'stack', key, current, defaultBranch, fetchedAt: await lastFetch(run, repo), entries }
+}
+
+const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i)
+
+/** Git rewrites FETCH_HEAD on every fetch, so its time is when origin was last fetched. */
+async function lastFetch(run: (...args: string[]) => Promise<{ code: number; stdout: string }>, repo: string) {
+  const path = await run('rev-parse', '--git-path', 'FETCH_HEAD')
+  if (path.code !== 0) return null
+  try {
+    return statSync(resolve(repo, path.stdout)).mtimeMs
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A folder's real path, or the path as given when it's gone: git keeps listing a worktree whose folder
+ * was deleted until it's pruned, and one stale entry mustn't stop the stack from being read.
+ */
+export function real(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+/** Branch → path, for every worktree of this repo other than `repo` itself. */
+async function otherWorktrees(
+  run: (...args: string[]) => Promise<{ code: number; stdout: string }>,
+  repo: string
+): Promise<Map<string, string>> {
+  const list = await run('worktree', 'list', '--porcelain')
+  const self = real(repo)
+  const byBranch = new Map<string, string>()
+  let path: string | null = null
+  for (const line of list.stdout.split('\n')) {
+    if (line.startsWith('worktree ')) path = line.slice('worktree '.length)
+    else if (line.startsWith('branch refs/heads/') && path && real(path) !== self) {
+      byBranch.set(line.slice('branch refs/heads/'.length), path)
+    }
+  }
+  return byBranch
+}

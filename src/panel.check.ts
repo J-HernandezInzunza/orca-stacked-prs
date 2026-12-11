@@ -1,0 +1,104 @@
+// `orca plugin check` renders the panel once per scenario, with the worker on a fresh host.
+// `this-repo` points the focused workspace at the orca-stacked-prs checkout itself (on a stacked branch).
+// `all-merged` answers the panel's requests directly: every PR merged, so Close out takes Restack's place.
+// `list` focuses a workspace on develop, so the panel opens on every stack.
+import { fileURLToPath } from 'node:url'
+import { defineCheck } from 'orca/testing'
+
+const repo = fileURLToPath(new URL('..', import.meta.url))
+const context = (branch: string) => ({ workspaceId: 'ws', branch, displayName: 'orca-stacked-prs', terminals: [] })
+const list = (branch: string) => ({
+  workspaces: [{ id: 'ws', kind: 'worktree', name: 'orca-stacked-prs', path: repo, branch, hostId: 'local' }],
+  truncated: false
+})
+
+const entry = (position: number) => ({
+  branch: `PROJ-1_${position}`,
+  position,
+  parent: position === 1 ? 'develop' : `PROJ-1_${position - 1}`,
+  parentReason: position === 1 ? ('default' as const) : ('previous' as const),
+  local: true,
+  onOrigin: false,
+  ahead: 1,
+  behind: 0,
+  worktree: null,
+  needsPush: false,
+  originOnly: [],
+  mergedInto: null,
+  inDefault: true,
+  merged: true
+})
+const mergedPr = (id: number) => ({
+  id,
+  url: `https://bitbucket.org/ws/repo/pull-requests/${id}`,
+  title: `PR ${id}`,
+  state: 'MERGED' as const,
+  draft: false,
+  destination: 'develop',
+  sourceCommit: null,
+  host: 'Bitbucket' as const
+})
+
+export default defineCheck({
+  'no-workspace': {
+    capabilities: ['workspace:read', 'storage:own'],
+    results: {
+      'workspace.readContext': null,
+      'workspace.list': { workspaces: [], truncated: false },
+      'project.list': { projects: [], truncated: false }
+    }
+  },
+  'this-repo': {
+    capabilities: ['workspace:read', 'storage:own'],
+    results: { 'workspace.readContext': context('first-release_1'), 'workspace.list': list('first-release_1') }
+  },
+  'all-merged': {
+    capabilities: ['workspace:read', 'storage:own'],
+    requests: {
+      'stack.get': () => ({
+        kind: 'stack',
+        key: 'PROJ-1',
+        current: 'PROJ-1_2',
+        defaultBranch: 'develop',
+        fetchedAt: null,
+        ticketUrl: null,
+        repo: 'orca-stacked-prs',
+        repos: ['orca-stacked-prs'],
+        entries: [entry(1), entry(2)]
+      }),
+      'prs.get': () => ({ kind: 'ok', byBranch: { 'PROJ-1_1': mergedPr(1), 'PROJ-1_2': mergedPr(2) } })
+    }
+  },
+  list: {
+    capabilities: ['workspace:read', 'storage:own'],
+    requests: {
+      'stack.get': () => ({ kind: 'standalone', branch: 'develop' }),
+      'stacks.list': () => ({
+        stacks: [
+          { key: 'APP-42', repos: ['catalog-sync', 'merchant-dashboard-frontend'], branches: ['APP-42_1', 'APP-42_2', 'APP-42_3'], workspaces: 3, focused: false, lastCommitAt: Date.now(), authors: { mine: 3, others: [] }, perRepo: [{ repo: 'catalog-sync', branches: 1, unpushed: 0, workspaces: 1 }, { repo: 'merchant-dashboard-frontend', branches: 2, unpushed: 0, workspaces: 2 }] },
+          { key: 'APP-51', repos: ['catalog-sync'], branches: ['APP-51_1', 'APP-51_2', 'APP-51_3'], workspaces: 1, focused: true, lastCommitAt: Date.now(), authors: { mine: 3, others: [] }, perRepo: [{ repo: 'catalog-sync', branches: 3, unpushed: 0, workspaces: 1 }] },
+          { key: 'fix-tax', repos: ['pos-frontend'], branches: ['fix-tax_1', 'fix-tax_2'], workspaces: 0, focused: false, lastCommitAt: Date.now() - 90 * 86_400_000, authors: { mine: 2, others: [] }, perRepo: [{ repo: 'pos-frontend', branches: 2, unpushed: 0, workspaces: 0 }] },
+          { key: 'APP-53', repos: ['billing-api'], branches: ['APP-53_1', 'APP-53_2'], workspaces: 1, focused: false, lastCommitAt: Date.now(), authors: { mine: 2, others: [{ name: 'Dana Reyes', commits: 4 }] }, perRepo: [{ repo: 'billing-api', branches: 2, unpushed: 0, workspaces: 1 }] },
+          { key: 'OPS-77', repos: ['billing-api'], branches: ['OPS-77_1', 'OPS-77_2', 'OPS-77_3'], workspaces: 1, focused: false, lastCommitAt: Date.now(), authors: { mine: 0, others: [{ name: 'Dana Reyes', commits: 5 }] }, perRepo: [{ repo: 'billing-api', branches: 3, unpushed: 0, workspaces: 1 }] }
+        ],
+        unmatched: []
+      }),
+      'stacks.status': ({ key }: { key: string }) =>
+        key === 'APP-42'
+          ? {
+              kind: 'ok',
+              open: 0,
+              merged: 3,
+              declined: 0,
+              none: 0,
+              repos: [
+                { repo: 'catalog-sync', kind: 'ok', open: 0, merged: 1, declined: 0, none: 0 },
+                { repo: 'merchant-dashboard-frontend', kind: 'ok', open: 0, merged: 2, declined: 0, none: 0 }
+              ]
+            }
+          : key === 'APP-51'
+            ? { kind: 'ok', open: 2, merged: 1, declined: 0, none: 0, repos: [] }
+            : { kind: 'ok', open: 0, merged: 0, declined: 0, none: 2, repos: [] }
+    }
+  }
+})

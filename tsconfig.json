@@ -1,0 +1,11 @@
+{
+  "extends": "./.orca/types/tsconfig.json",
+  "compilerOptions": {
+    // The worker and the tests use Node's modules (git runs through node:child_process).
+    "typeRoots": [".orca/types", "node_modules/@types"],
+    "types": ["orca", "orca-host", "orca-frame", "orca-worker", "orca-services", "orca-testing", "node"]
+  },
+  "include": [
+    "src"
+  ]
+}

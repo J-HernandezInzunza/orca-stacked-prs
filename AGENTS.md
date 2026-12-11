@@ -1,0 +1,66 @@
+# stacked-prs: notes for agents
+
+Read [README.md](./README.md) for what the plugin does and its dev loop. This file holds what the code and types won't tell you.
+
+## The panel names the stack; the worker checks it
+
+Every request but `stack.get` carries the stack's `key`, and per-repo ones (`stack.get` too) may carry its `repo`, by Orca's project name. The worker finds the repo with that key's branches (the named one, else the focused one, else Orca's projects) and re-derives everything from git and the PR host, so the key and the repo are requests, not trust. A repo name that no repo with the key has, or that two repos share, is refused rather than guessed. Close out, Forget, `stacks.status` and ownership stay across every repo with the key. Restack, Update and the fixes check branches out, so they run in a worktree that has one of the key's branches checked out, or refuse. Close out holds its key while it's open, because moving the focused workspace off its branch changes what focus says.
+
+The panel sends the repo on screen with every per-repo request (`shownTarget()`), and a run keeps the repo it started in: the repo tabs lock while an action runs or Claude Code resolves, and the agent's state remembers its repo, so `agent.alive` and `repo.clean` look there after a reload.
+
+## Whose a stack is
+
+- The worker counts each stack's authors (`authors.ts`, one `git log --source` per repo over the listed keys' refs only) and sends them with `stacks.list` and `stack.get`. The panel's `ownership()` (`stack-list.ts`) turns them into mine, shared or not mine; the worker uses the same function for its refusals.
+- You are each repo's `user.email` plus the `emails` setting (`settings:own`). The user commits under several emails, so one isn't enough; a repo where none matches anything isn't sorted, rather than marking every stack someone else's.
+- Claims live in the plugin's storage under `claims` (`storage:own`), written by the panel's `atom('claims', {}, { persist: 'storage' })` and read by the worker with `orca.storage.get('claims')`. A claim counts only while the stack is shared, so a stale one can't make a colleague's stack yours.
+- The worker never takes ownership from the panel: `closeout.check` and `closeout.delete` re-derive it (`refusedFor`) and refuse Close out on a stack that isn't yours, and Forget on one that is. Push's confirm is panel-only: it asks, it doesn't refuse.
+- Forget is Close out with `mode: 'forget'`: the same check, view and run, with `planForget` in place of `planCloseOut`, no PRs read, no step 1, and origin's copies `{ action: 'skip' }`. `closeout.delete` in that mode refuses origin outright.
+- Worker and panel tests grant `settings:own` and `storage:own`, as the manifest does. The fixture sets the clone's `user.email`, so the worker never reads the machine's own.
+
+## Orca's plugin API can't change a workspace's status or remove it
+
+The host API (`.orca/types/orca-host`) can list, create, open and rename workspaces, but has no call to set a workspace's board status or remove one. Close out needs both, so the worker shells out to the `orca` CLI instead:
+
+```sh
+orca worktree set --worktree path:<path> --workspace-status completed
+orca worktree rm --worktree path:<path> --run-hooks --json     # only when the person ticks Remove these workspaces
+```
+
+- The worker is a trusted worker (plain Node with the user's access), so this works, but it is outside the plugin API and can break on an Orca update. Every CLI call lives in `src/orca-cli.ts`, so there's one place to fix.
+- The worker may not inherit the shell's `PATH`, so `findOrcaCli` falls back to `/Applications/Orca.app/Contents/Resources/bin/orca`.
+- Some CLI errors carry only a code as their message (`selector_not_found`); `markCompleted` reports the envelope's first next step instead.
+- `--worktree current` and `active` are refused by `worktree rm`; always pass an explicit selector. Use `path:` from `workspace.list`.
+- The plugin removes a workspace only when the person ticks **Remove these workspaces**, and never the main folder. It removes in place of detaching (step 2), before step 3 deletes the branch, so the archive script sees the workspace on its branch, as it would from Orca's own Delete.
+- Always pass `--run-hooks`: without it the CLI skips the archive script and only warns. Never pass `--force`, `--delete-branch` (step 3 deletes with its own lease and PR checks) or `--allow-failed-archive-hook`: a failing script is the person's to fix, or to untick and detach instead.
+- What `--run-hooks` runs (Orca 1.4.284, read from its runtime and tested): the repo's Settings → Repository archive script, which replaces `orca.yaml`'s under the default command-source policy, else `scripts.archive` from `orca.yaml` in the repo's **main folder**. An `orca.yaml` only on the workspace's branch never runs. The script runs with the workspace as cwd and times out after 120 s. A failure exits 1 with `worktree_archive_hook_failed` and removes nothing; its message ends with the script's output.
+- Orca runs the archive script before git's own clean check, so `closeout.release` refuses a dirty workspace itself before calling the CLI. Otherwise the script would run and the delete would then fail.
+- Removal keeps the local branch and stops the workspace's terminals. Removing the focused workspace doesn't move Orca's focus; the panel stays on the stack, which Close out holds by its key anyway.
+- If Orca adds a host call for this, switch to it and drop the CLI path.
+
+## Testing what the CLI does
+
+Tests never call the real CLI. `src/orca-cli.test.ts` runs a stand-in `orca` script directly, and `src/worker.test.ts` puts one first on `PATH` (`fakeOrcaOnPath`), since the worker finds the CLI through `PATH`. A test that reached the real one would change the user's board. To see the real effect:
+
+```sh
+orca worktree list --json        # each workspace's "workspaceStatus": todo, in-progress, in-review, completed
+orca worktree set --worktree path:<path> --workspace-status in-progress   # put it back after
+```
+
+Note the status before you change it, and restore it when you're done. Only touch a workspace the user pointed you at. To try removal, make a throwaway workspace (`orca worktree create --name <n> --branch <b> --base-branch <default> --setup skip --no-parent`) and put a test archive script in the main folder's `orca.yaml`, uncommitted, removing it after.
+
+## PR hosts
+
+`hosts.ts` picks the host from origin's URL: bitbucket.org goes through atlassian-toolkit's `bitbucket.mjs`, github.com through `gh`. Each adapter (`bitbucket.ts`, `github.ts`) only translates its CLI into `pr-host.ts`'s shapes; the rules (which PR stands for a branch, each host's words) live in `pr-host.ts`, which has no Node imports because the panel reads it too. Adding a host is one adapter, one branch in `prHost`, and an entry in each `Record<HostName, …>` table, which the compiler points at.
+
+Tests never call the real `gh`. `findGh` falls back to `/opt/homebrew/bin/gh` and `/usr/local/bin/gh`, so a worker test that sets a github.com remote without a fake would reach the user's logged-in `gh`. In `worker.test.ts`, set one only through `onGitHub`, which puts `testing/fake-gh.ts` first on `PATH` before the remote changes. Unit tests give `findGh` and `prHost` a stand-in `exists`.
+
+## Git limits that shape cleanup
+
+- Git won't delete a branch checked out in any worktree, so Close out moves each checkout off first (`closeout.release`, planned by `planReleases`): the repo's main folder fast-forwards its local default branch to origin's (`git fetch . refs/remotes/origin/<default>:refs/heads/<default>`, which refuses anything else, so local commits stay) and then runs `git switch <default>`, a workspace runs `git switch --detach origin/<default>` (or is removed, with `how: 'remove'`), since the main folder usually has the default branch and git refuses a second checkout of it. Only the main folder or one of the key's Orca workspaces moves, and only when `git status --porcelain` is empty; anything else keeps its branch, and the panel says "kept" with the reason.
+- Fast-forward before switching, not after: this plugin is loaded from its own repo's main folder, so switching to a stale default branch reloads stale plugin code mid-run (it happened: the old code couldn't read GitHub PRs and Close out deleted nothing).
+- A detached workspace has `branch: null` in `workspace.list`, so a later check doesn't find it on the key any more. That's expected: it was already marked Completed.
+- The main folder (`isMainWorktree`) is never marked Completed, only switched back to the default branch.
+- `src/cleanup.ts` deletes a local branch only at the tip the review showed (`git branch -D`, which refuses a checked-out branch), and an origin branch with a lease on that tip (`git push --force-with-lease=refs/heads/<b>:<sha> origin :refs/heads/<b>`). Before an origin delete the worker asks the PR host for open PRs into the branch (`bitbucket.mjs pr list --dest <b>`, or `gh pr list --base <b>`) and keeps it if there are any.
+- A copy is in its PR when its tip is the PR's source commit or behind it, or when `git cherry origin/<default> <tip>` lists no `+` (every change landed under some commit). Delete anyway (`closeout.delete` with `anyway`) only takes a local copy the re-check still keeps as `not-in-pr`, at the tip shown; never origin's.
+- The worker never trusts the panel's plan for a delete: `closeout.delete` re-reads the repo and its PRs and applies `planCloseOut` again. Keep it that way; the panel's copy can be minutes old.
+- Branches with destructive tests run against throwaway repos (`src/testing/fixture.ts`). This repo's own stack branches (`<key>_<n>`, local and on origin) are kept as test data: read them, don't delete them.

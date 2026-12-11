@@ -1,0 +1,54 @@
+{
+  "manifestVersion": 2,
+  "id": "stacked-prs",
+  "name": "Stacked PRs",
+  "version": "0.1.0",
+  "description": "Shows the focused workspace's stacked branches (<KEY>_1, _2, ...) and how each sits on its parent.",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "stacked-prs",
+        "title": "Stacked PRs",
+        "icon": "layers",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "settings": [
+      {
+        "key": "emails",
+        "title": "Your other git emails",
+        "description": "Emails you've also committed under, one per line. Their commits count as yours on top of each repo's user.email, so a stack isn't marked as someone else's.",
+        "type": "string",
+        "multiline": true,
+        "placeholder": "you@old-company.com"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "terminal:send"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "storage:own"
+    }
+  ]
+}
