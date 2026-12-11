@@ -229,6 +229,44 @@ test('Disconnect Bitbucket removes the saved token; PRs read as signed out after
   await worker.deactivate()
 })
 
+test("Bitbucket's status says whether a token is saved and works, naming the email and never the token", async () => {
+  bitbucket = useBitbucket([])
+  const { worker } = await bitbucketWorker(SIGNED_IN)
+  const connected = await worker.request('bitbucket.status')
+  assert.deepEqual(connected, { state: 'connected', email: 'jo@example.com' })
+  assert.equal(bitbucket.calls.at(-1)?.url.pathname, '/2.0/user', 'checked with Bitbucket, not just read from the secret')
+  assert.ok(!JSON.stringify(connected).includes('tok'), 'no part of the token')
+
+  globalThis.fetch = makeFakeBitbucket([], { status: 401 }).fetch as typeof fetch
+  const refused = await worker.request('bitbucket.status')
+  assert.equal(refused.state, 'rejected')
+  assert.equal(refused.state === 'rejected' && refused.email, 'jo@example.com')
+
+  globalThis.fetch = (async () => Promise.reject(new TypeError('fetch failed'))) as typeof fetch
+  const offline = await worker.request('bitbucket.status')
+  assert.equal(offline.state, 'unchecked', "saved, but Bitbucket couldn't be asked")
+  await worker.deactivate()
+
+  const out = await bitbucketWorker()
+  assert.deepEqual(await out.worker.request('bitbucket.status'), { state: 'signed-out' })
+  await out.worker.deactivate()
+  const nowhere = await bitbucketWorker({ bitbucket: '' }, 'unavailable')
+  assert.deepEqual(await nowhere.worker.request('bitbucket.status'), { state: 'no-key-store' })
+  await nowhere.worker.deactivate()
+})
+
+test("a repo whose PRs can't be read carries why and its host into the stack's status, for the list's pills", async () => {
+  const { worker } = await bitbucketWorker()
+  const status = await worker.request('stacks.status', { key: 'PROJ-1' })
+  assert.equal(status.kind, 'unavailable')
+  assert.deepEqual(
+    status.repos.map((r) => r.kind === 'unavailable' && { reason: r.reason, host: r.host }),
+    [{ reason: 'signed-out', host: 'Bitbucket' }]
+  )
+  assert.equal(status.kind === 'unavailable' && status.reason, 'signed-out')
+  await worker.deactivate()
+})
+
 test('a saved token Bitbucket now rejects reads as rejected, keeping the secret until it is replaced', async () => {
   globalThis.fetch = makeFakeBitbucket([], { status: 401 }).fetch as typeof fetch
   const { host, worker } = await bitbucketWorker(SIGNED_IN)
@@ -586,7 +624,8 @@ test('stacks.status counts the PRs of every branch, and says why when they can\'
   assert.deepEqual(await plain.request('stacks.status', { key: 'PROJ-1' }), {
     kind: 'unavailable',
     message: "back isn't on Bitbucket or GitHub.",
-    repos: [{ repo: 'back', kind: 'unavailable', message: "back isn't on Bitbucket or GitHub." }]
+    reason: 'no-host',
+    repos: [{ repo: 'back', kind: 'unavailable', message: "back isn't on Bitbucket or GitHub.", reason: 'no-host' }]
   })
   await plain.deactivate()
 
@@ -1215,9 +1254,10 @@ test("stacks.status counts each repo's PRs; one repo that can't be read leaves t
     assert.deepEqual(status, {
       kind: 'unavailable',
       message: "front isn't on Bitbucket or GitHub.",
+      reason: 'no-host',
       repos: [
         { repo: 'back', kind: 'ok', open: 1, merged: 1, declined: 0, none: 0, host: 'Bitbucket' },
-        { repo: 'front', kind: 'unavailable', message: "front isn't on Bitbucket or GitHub." }
+        { repo: 'front', kind: 'unavailable', message: "front isn't on Bitbucket or GitHub.", reason: 'no-host' }
       ]
     })
   } finally {

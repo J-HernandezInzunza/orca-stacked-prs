@@ -178,7 +178,11 @@ test('Connect checks an email and token against /user, in the same Basic auth th
 
 test("Connect says why Bitbucket refused: a rejected token, a missing scope, or no answer", async () => {
   const refused = async (status: number) => checkBitbucket(makeFakeBitbucket([], { status }).fetch, auth)
-  assert.deepEqual(await refused(401), { ok: false, message: 'Bitbucket rejected that email and token. Check the email is your Atlassian one, or create a new token.' })
+  assert.deepEqual(await refused(401), {
+    ok: false,
+    rejected: true,
+    message: 'Bitbucket rejected that email and token. Check the email is your Atlassian one, or create a new token.'
+  })
   const scope = await refused(403)
   assert.match(scope.ok ? '' : scope.message, /^Bitbucket refused: the token is missing a scope\./)
   assert.deepEqual(await checkBitbucket(async () => Promise.reject(new TypeError('fetch failed')), auth), {

@@ -30,7 +30,7 @@
     },
     {
       "path": "assets/screenshot-repos.png",
-      "alt": "A stack split across two repos with a tab per repo, beside the Connect Bitbucket form with its email and API token fields.",
+      "alt": "A stack split across two repos with a tab per repo, beside a Bitbucket stack that says Bitbucket isn't connected, with Connect.",
       "caption": "A ticket across repos, and connecting Bitbucket"
     }
   ],

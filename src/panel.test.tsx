@@ -5,7 +5,7 @@ import type { PrInfo } from './pr-host'
 import type { DeleteResult } from './cleanup'
 import type { CliResult } from './orca-cli'
 import type { ReleasePlan } from './closeout'
-import type { CheckStep, CloseOutCheck, DeleteCopy, PrsView, StackAuthors, StackStatus, StackSummary, StackView } from './protocol'
+import type { BitbucketStatus, CheckStep, CloseOutCheck, DeleteCopy, PrsView, StackAuthors, StackStatus, StackSummary, StackView } from './protocol'
 import type { FixResult, RestackResult } from './restack'
 import type { StackEntry } from './stack'
 import * as panel from './panel'
@@ -144,6 +144,24 @@ test('warns about a branch in another worktree and a missing parent', async () =
   assert.match(callout(/another worktree/), /PROJ-1_1 \(\/code\/wt1\)/)
   assert.match(callout(/No parent/), /PROJ-1_2/)
   await view.unmount()
+})
+
+test('on a stack ready to close out, branches checked out elsewhere are a note that Close out moves them, not a warning', async () => {
+  const merged = { merged: true, inDefault: true }
+  const view = await show(stack([entry(1, { ...merged, worktree: '/code/wt1' }), entry(2, { ...merged, worktree: '/code/wt2' })]), {
+    kind: 'ok',
+    byBranch: { 'PROJ-1_1': prInfo(1, 'develop', { state: 'MERGED' }), 'PROJ-1_2': prInfo(2, 'develop', { state: 'MERGED' }) }
+  })
+  const callout = view.find({ type: 'Callout', label: /Checked out in other workspaces/ })
+  assert.ok(callout)
+  assert.notEqual(callout!.props.tone, 'warning')
+  assert.match(callout!.text, /PROJ-1_1 \(\/code\/wt1\), PROJ-1_2 \(\/code\/wt2\)\. Close out moves them off their branches first\./)
+  assert.ok(!callout!.text.includes('Restack'), 'Restack is no longer offered here')
+  await view.unmount()
+
+  const open = await show(stack([entry(1, { worktree: '/code/wt1' }), entry(2, { worktree: '/code/wt2' })]))
+  assert.match(open.find({ type: 'Callout', label: /another worktree/ })?.text ?? '', /Restacking would skip them\./, 'two branches: them')
+  await open.unmount()
 })
 
 const summary = (key: string, overrides: Partial<StackSummary> = {}): StackSummary => ({
@@ -636,92 +654,148 @@ const button = (view: Awaited<ReturnType<typeof mount>>, label: RegExp) => view.
 
 const TOKEN_PAGE = 'https://id.atlassian.com/manage-profile/security/api-tokens'
 const signedOut: PrsView = { kind: 'unavailable', reason: 'signed-out', host: 'Bitbucket' }
+const rejected: PrsView = { kind: 'unavailable', reason: 'rejected', host: 'Bitbucket', message: 'Bitbucket rejected the saved token.' }
 const connected: PrsView = { kind: 'ok', host: 'Bitbucket', byBranch: { 'PROJ-1_1': prInfo(5, 'develop') } }
+type Status = BitbucketStatus
 
-/** The panel on a Bitbucket stack whose PRs read as `prs()`, with `extra` requests beside. */
-async function onBitbucket(prs: () => PrsView, extra: Record<string, unknown> = {}) {
+/** The panel on a Bitbucket stack whose PRs read as `prs()` and whose account reads as `status()`, with `extra` requests beside. */
+async function onBitbucket(prs: () => PrsView, status: () => Status = () => ({ state: 'signed-out' }), extra: Record<string, unknown> = {}) {
   const host = mockHost({
     capabilities: ['workspace:read', 'storage:own'],
-    requests: { 'stack.get': () => stack([entry(1)]), 'prs.get': prs, ...extra }
+    requests: { 'stack.get': () => stack([entry(1), entry(2)]), 'prs.get': prs, 'bitbucket.status': status, ...extra }
   })
   const view = await mount(panel, { host })
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.warnings, [])
   return view
 }
+const page = (view: View) => view.find({ type: 'Heading', text: 'Bitbucket' })
 
-test('a signed-out Bitbucket stack offers Connect Bitbucket in place of the PR line; connecting reads its PRs', async () => {
+test('a signed-out Bitbucket stack says so in one line near the top, with Connect, and no form on the page', async () => {
+  const view = await onBitbucket(() => signedOut)
+  const callout = view.find({ type: 'Callout', label: "Bitbucket isn't connected" })
+  assert.ok(callout, 'a compact callout')
+  assert.ok(drawnAbove(callout, view.find({ testId: 'card:PROJ-1_2' })), 'above the cards, so a tall stack keeps it in view')
+  assert.ok(button(view, /^Connect$/)?.path.startsWith(callout!.path))
+  assert.equal(view.find({ type: 'Input' }), null, 'the form lives on its own page')
+  assert.equal(view.find({ type: 'Text', text: /PRs: Bitbucket/ }), null, 'no second line saying the same under the cards')
+  await view.unmount()
+})
+
+test('Connect opens the Bitbucket page; connecting there saves, says so, and Back shows the PRs read with it', async () => {
   const sent: unknown[] = []
   let signedIn = false
-  const view = await onBitbucket(() => (signedIn ? connected : signedOut), {
-    'bitbucket.connect': (input: { email: string; token: string }) => (sent.push(input), (signedIn = true), { ok: true })
-  })
-  const callout = view.find({ type: 'Callout', label: 'Connect Bitbucket to see PRs and CI' })
-  assert.ok(callout, 'the callout, under the cards')
-  assert.ok(drawnAbove(view.find({ testId: 'card:default:develop' }), callout))
-  assert.equal(view.find({ type: 'Text', text: /isn't connected/ }), null, 'no PR line beside it')
+  const view = await onBitbucket(
+    () => (signedIn ? connected : signedOut),
+    () => (signedIn ? { state: 'connected', email: 'jo@example.com' } : { state: 'signed-out' }),
+    { 'bitbucket.connect': (input: { email: string; token: string }) => (sent.push(input), (signedIn = true), { ok: true }) }
+  )
+  await view.press({ type: 'Button', text: 'Connect' })
+  assert.ok(page(view), 'the Bitbucket page')
+  assert.equal(view.find({ testId: 'card:PROJ-1_1' }), null, 'in place of the stack')
   assert.equal(view.find({ type: 'Input', label: 'API token' })?.props.type, 'password')
-  assert.match(callout!.text, /read:pullrequest:bitbucket/, 'the scopes the token needs')
+  assert.match(view.find({ type: 'Text', text: /read:pullrequest:bitbucket/ })?.text ?? '', /write:pullrequest:bitbucket/, 'the scopes the token needs')
   assert.equal(button(view, /^Connect$/)?.disabled, true, 'nothing to send yet')
 
   await view.type({ type: 'Input', label: 'Atlassian email' }, 'jo@example.com')
   await view.type({ type: 'Input', label: 'API token' }, 'secret-tok')
-  assert.equal(button(view, /^Connect$/)?.disabled, false)
   await view.press({ type: 'Button', text: 'Connect' })
-
   assert.deepEqual(sent, [{ email: 'jo@example.com', token: 'secret-tok' }])
-  assert.equal(view.find({ type: 'Callout', label: /Connect Bitbucket/ }), null, 'the form is gone')
+  assert.match(view.find({ type: 'Callout', label: 'Connected' })?.text ?? '', /jo@example\.com.*A token is saved/)
+  assert.equal(view.find({ type: 'Input' }), null, 'the form is gone once connected')
+  assert.ok(!JSON.stringify([view.tree(), view.persisted, view.host.data()]).includes('secret-tok'), 'the token is kept and shown nowhere in the panel')
+
+  await view.press({ type: 'Button', text: /Back/ })
+  assert.equal(page(view), null)
   assert.match(view.find({ testId: 'card:PROJ-1_1' })?.text ?? '', /#5/, 'the PRs read with the new token')
-  assert.ok(!JSON.stringify([view.persisted, view.host.data()]).includes('secret-tok'), 'the token is kept nowhere in the panel')
+  assert.equal(view.find({ type: 'Callout', label: /Bitbucket/ }), null)
   await view.unmount()
 })
 
-test('a refused Connect keeps the email, clears the token and says why', async () => {
-  const view = await onBitbucket(() => signedOut, {
+test('a refused Connect keeps the email, clears the token and says why, on the page', async () => {
+  const view = await onBitbucket(() => signedOut, undefined, {
     'bitbucket.connect': () => ({ ok: false, message: 'Bitbucket rejected that email and token.' })
   })
+  await view.press({ type: 'Button', text: 'Connect' })
   await view.type({ type: 'Input', label: 'Atlassian email' }, 'jo@example.com')
   await view.type({ type: 'Input', label: 'API token' }, 'bad', { submit: true })
   assert.equal(view.valueOf({ type: 'Input', label: 'Atlassian email' }), 'jo@example.com')
   assert.equal(view.valueOf({ type: 'Input', label: 'API token' }), '')
-  const why = view.find({ type: 'Text', text: 'Bitbucket rejected that email and token.' })
-  assert.equal(why?.props.tone, 'danger')
-  assert.ok(why!.path.startsWith(view.find({ type: 'Callout', label: /Connect Bitbucket/ })!.path))
+  assert.equal(view.find({ type: 'Text', text: 'Bitbucket rejected that email and token.' })?.props.tone, 'danger')
   await view.unmount()
 })
 
-test('a saved token Bitbucket rejects asks to connect again, and offers Disconnect', async () => {
-  const view = await onBitbucket(() => ({ kind: 'unavailable', reason: 'rejected', host: 'Bitbucket', message: 'Bitbucket rejected the saved token.' }))
+test('a saved token Bitbucket rejects is called out near the top; its page says why, with the form and Disconnect', async () => {
+  const view = await onBitbucket(
+    () => rejected,
+    () => ({ state: 'rejected', email: 'jo@example.com', message: 'Bitbucket rejected the saved token.' })
+  )
   const callout = view.find({ type: 'Callout', label: 'Bitbucket rejected the saved token' })
-  assert.ok(callout)
+  assert.ok(drawnAbove(callout, view.find({ testId: 'card:PROJ-1_2' })))
+  await view.press({ type: 'Button', text: 'Connect again' })
+  assert.ok(page(view))
+  assert.match(view.find({ type: 'Callout', label: /rejected/ })?.text ?? '', /jo@example\.com/)
   assert.ok(view.find({ type: 'Input', label: 'API token' }))
-  assert.ok(button(view, /^Disconnect Bitbucket$/))
+  assert.ok(button(view, /^Disconnect$/))
   await view.unmount()
 })
 
-test('Disconnect Bitbucket removes the token, then shows the form', async () => {
+/** The panel on the list (focus on develop) with one stack, and the Bitbucket account reading as `status()`. */
+async function onList(status: () => Status, extra: Record<string, unknown> = {}) {
+  const host = mockHost({
+    capabilities: ['workspace:read', 'storage:own'],
+    requests: {
+      'stack.get': () => ({ kind: 'standalone', branch: 'develop' }),
+      'stacks.list': () => ({ stacks: [], unmatched: [] }),
+      'bitbucket.status': status,
+      ...extra
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.deepEqual(view.errors, [])
+  return view
+}
+
+test('a connected Bitbucket stack has nothing to call out', async () => {
+  const view = await onBitbucket(() => connected, () => ({ state: 'connected', email: 'jo@example.com' }))
+  assert.equal(view.find({ type: 'Callout', label: /Bitbucket/ }), null)
+  assert.equal(button(view, /Disconnect/), null, 'Disconnect lives on the Bitbucket page')
+  await view.unmount()
+})
+
+test('the connected page offers Replace token and Disconnect; Disconnect removes it and shows the form', async () => {
   let saved = true
-  const view = await onBitbucket(() => (saved ? connected : signedOut), {
+  const view = await onList(() => (saved ? { state: 'connected', email: 'jo@example.com' } : { state: 'signed-out' }), {
     'bitbucket.disconnect': () => ((saved = false), { ok: true })
   })
-  assert.equal(view.find({ type: 'Callout', label: /Connect Bitbucket/ }), null)
-  await view.press({ type: 'Button', text: 'Disconnect Bitbucket' })
+  await view.press({ type: 'IconButton', label: 'Bitbucket' })
+  assert.ok(page(view))
+  assert.equal(view.find({ type: 'Input' }), null)
+  await view.press({ type: 'Button', text: 'Replace token' })
+  assert.ok(view.find({ type: 'Input', label: 'API token' }), 'Replace token shows the form')
+  await view.press({ type: 'Button', text: 'Disconnect' })
   assert.equal(saved, false)
-  assert.ok(view.find({ type: 'Callout', label: 'Connect Bitbucket to see PRs and CI' }))
-  assert.equal(button(view, /^Disconnect Bitbucket$/), null, 'nothing left to disconnect')
+  assert.ok(view.find({ type: 'Input', label: 'Atlassian email' }), 'the form, to connect again')
+  assert.equal(button(view, /^Disconnect$/), null, 'nothing left to disconnect')
   await view.unmount()
 })
 
-test('with no key store, says Bitbucket cannot be connected here, with no form', async () => {
-  const view = await onBitbucket(() => ({ ...signedOut, noKeyStore: true }) as PrsView)
+test('with no key store, the stack says Bitbucket cannot be connected here, and its page has no form', async () => {
+  const view = await onBitbucket(() => ({ ...signedOut, noKeyStore: true }) as PrsView, () => ({ state: 'no-key-store' }))
   const callout = view.find({ type: 'Callout', label: "Bitbucket can't be connected here" })
   assert.match(callout?.text ?? '', /no key store/)
-  assert.equal(view.find({ type: 'Input' }), null)
+  assert.equal(button(view, /^Connect$/), null)
   await view.unmount()
+  const list = await onList(() => ({ state: 'no-key-store' }))
+  await list.press({ type: 'IconButton', label: 'Bitbucket' })
+  assert.match(list.find({ type: 'Callout', label: "Bitbucket can't be connected here" })?.text ?? '', /no key store/)
+  assert.equal(list.find({ type: 'Input' }), null)
+  await list.unmount()
 })
 
-test("Create a token opens Atlassian's API token page", async () => {
+test("Create a token on the Bitbucket page opens Atlassian's API token page", async () => {
   const view = await onBitbucket(() => signedOut)
+  await view.press({ type: 'Button', text: 'Connect' })
   const create = button(view, /^Create a token$/)
   assert.equal(create?.props.icon, 'open-external', 'marked as opening the browser, like the PR and CI pills')
   await view.press(create!)
@@ -730,10 +804,50 @@ test("Create a token opens Atlassian's API token page", async () => {
   await view.unmount()
 })
 
-test('a GitHub stack has no Bitbucket actions', async () => {
+test('a GitHub stack has no Bitbucket callout or action on its page', async () => {
   const view = await onBitbucket(() => ({ kind: 'ok', host: 'GitHub', byBranch: {} }))
-  assert.equal(button(view, /Bitbucket/), null)
+  assert.equal(button(view, /Bitbucket|Connect/), null)
   assert.equal(view.find({ type: 'Callout', label: /Bitbucket/ }), null)
+  await view.unmount()
+})
+
+test('the list calls out stacks Bitbucket can\'t read, says why on their pills, and opens the Bitbucket page from its header', async () => {
+  const summary = (key: string, repo: string): StackSummary => ({
+    key,
+    repos: [repo],
+    branches: [`${key}_1`],
+    workspaces: 1,
+    focused: false,
+    lastCommitAt: Date.now(),
+    authors: null,
+    perRepo: [{ repo, branches: 1, unpushed: 0, workspaces: 1 }]
+  })
+  const unread = { kind: 'unavailable' as const, message: "Bitbucket isn't connected", reason: 'signed-out' as const, host: 'Bitbucket' as const }
+  const host = mockHost({
+    capabilities: ['workspace:read', 'storage:own'],
+    requests: {
+      'stack.get': () => ({ kind: 'standalone', branch: 'develop' }),
+      'stacks.list': () => ({ stacks: [summary('PROJ-7', 'web'), summary('PROJ-8', 'api')], unmatched: [] }),
+      'stacks.status': ({ key }: { key: string }) =>
+        key === 'PROJ-7'
+          ? { ...unread, repos: [{ repo: 'web', ...unread }] }
+          : { kind: 'ok', open: 1, merged: 0, declined: 0, none: 0, repos: [{ repo: 'api', kind: 'ok', open: 1, merged: 0, declined: 0, none: 0 }] },
+      'bitbucket.status': () => ({ state: 'signed-out' })
+    }
+  })
+  const view = await mount(panel, { host })
+  const callout = view.find({ type: 'Callout', label: "Bitbucket isn't connected" })
+  assert.match(callout?.text ?? '', /PROJ-7/, 'names the stacks it hides PRs for')
+  assert.ok(!(callout?.text ?? '').includes('PROJ-8'))
+  assert.ok(drawnAbove(callout, view.find({ text: 'PROJ-7' })), 'above the stacks')
+  assert.ok(view.find({ type: 'Badge', text: 'not connected' }), "the pill says why, not 'PRs unknown'")
+  await view.press({ type: 'Button', text: 'Connect' })
+  assert.ok(page(view))
+  await view.press({ type: 'Button', text: /Back/ })
+  assert.equal(page(view), null)
+  assert.ok(view.find({ type: 'Callout', label: "Bitbucket isn't connected" }), 'back on the list')
+  await view.press({ type: 'IconButton', label: 'Bitbucket' })
+  assert.ok(page(view), 'the header icon opens it too')
   await view.unmount()
 })
 

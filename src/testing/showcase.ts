@@ -155,7 +155,7 @@ function prs(stack: ShowStack, part: Part): PrsView {
 
 function repoStatus(stack: ShowStack, part: Part): RepoStatus {
   const read = prs(stack, part)
-  if (read.kind !== 'ok') return { repo: part.repo, kind: 'unavailable', message: `${HOSTS[part.repo]} isn't connected` }
+  if (read.kind !== 'ok') return { repo: part.repo, kind: 'unavailable', message: `${HOSTS[part.repo]} isn't connected`, reason: 'signed-out', host: HOSTS[part.repo] }
   const count = (state: PrState) => part.branches.filter((b) => b.pr?.state === state).length
   return {
     repo: part.repo,
@@ -171,7 +171,7 @@ function repoStatus(stack: ShowStack, part: Part): RepoStatus {
 function status(stack: ShowStack): StackStatus {
   const repos = stack.parts.map((p) => repoStatus(stack, p))
   const unread = repos.find((r) => r.kind === 'unavailable')
-  if (unread && unread.kind === 'unavailable') return { kind: 'unavailable', message: unread.message, repos }
+  if (unread && unread.kind === 'unavailable') return { kind: 'unavailable', message: unread.message, reason: unread.reason, host: unread.host, repos }
   const sum = (k: 'open' | 'merged' | 'declined' | 'none') => repos.reduce((n, r) => n + (r.kind === 'ok' ? r[k] : 0), 0)
   return { kind: 'ok', open: sum('open'), merged: sum('merged'), declined: sum('declined'), none: sum('none'), host: HOSTS[stack.parts[0].repo], repos }
 }
@@ -229,6 +229,7 @@ export function showcase(focus: string | null): CheckScenario {
       },
       'stacks.list': () => ({ stacks: STACKS.map((s) => summary(s, focus, now)), unmatched: [] }),
       'stacks.status': ({ key }: { key: string }) => status(known(key)),
+      'bitbucket.status': { state: 'signed-out' },
       'prs.get': ({ key, repo }: { key: string; repo?: string }) => {
         const stack = known(key)
         return prs(stack, partIn(stack, repo))

@@ -10,7 +10,7 @@ import { deleteLocal, deleteOrigin, type DeleteResult } from './cleanup'
 import { gatherRepo, planCloseOut, planForget, planReleases, worktrees, type HoldReason, type ReleasePlan, type RepoFacts, type WorkspaceFacts } from './closeout'
 import { findOrcaCli, markCompleted, removeWorkspace, type CliResult } from './orca-cli'
 import { runFile } from './run'
-import type { CheckStep, CloseOutCheck, DeleteCopy, Fix, NoWorkspace, PrsView, RepoStatus, RepoSummary, RetargetResult, StackAuthors, StackStatus, StackSummary, StackView } from './protocol'
+import type { BitbucketStatus, CheckStep, CloseOutCheck, DeleteCopy, Fix, NoWorkspace, PrsView, RepoStatus, RepoSummary, RetargetResult, StackAuthors, StackStatus, StackSummary, StackView } from './protocol'
 import {
   checkWorkingTree,
   fetchOrigin,
@@ -129,6 +129,15 @@ async function canKeepSecrets(orca: OrcaWorkerApi): Promise<boolean> {
   } catch {
     return true
   }
+}
+
+/** Whether Bitbucket is connected, asking Bitbucket rather than trusting the secret. Names the email, never the token. */
+async function bitbucketStatus(orca: OrcaWorkerApi): Promise<BitbucketStatus> {
+  const auth = await bitbucketAuth(orca)
+  if (!auth) return (await canKeepSecrets(orca)) ? { state: 'signed-out' } : { state: 'no-key-store' }
+  const checked = await checkBitbucket(fetch, auth)
+  if (checked.ok) return { state: 'connected', email: auth.email }
+  return { state: checked.rejected ? 'rejected' : 'unchecked', email: auth.email, message: checked.message }
 }
 
 /** Saves an email and token for Bitbucket once Bitbucket takes them; saves nothing otherwise. */
@@ -349,7 +358,7 @@ async function stackStatus(orca: OrcaWorkerApi, key: string): Promise<StackStatu
   for (const repo of await stackRepos(orca, key, await focusedPath(orca))) {
     const prs = await repoPrs(orca, repo.path, key)
     if (prs.kind !== 'ok') {
-      repos.push({ repo: repo.name, kind: 'unavailable', message: unreadText(repo.name, prs) })
+      repos.push({ repo: repo.name, kind: 'unavailable', message: unreadText(repo.name, prs), reason: prs.reason, ...(prs.host && { host: prs.host }) })
       continue
     }
     const counts = { open: 0, merged: 0, declined: 0, none: 0 }
@@ -366,7 +375,10 @@ async function stackStatus(orca: OrcaWorkerApi, key: string): Promise<StackStatu
     repos.push({ repo: repo.name, kind: 'ok', ...counts, ...(host && { host }) })
   }
   const unread = repos.find((r) => r.kind === 'unavailable')
-  if (unread?.kind === 'unavailable') return { kind: 'unavailable', message: unread.message, repos }
+  if (unread?.kind === 'unavailable') {
+    const { repo: _, ...why } = unread
+    return { ...why, repos }
+  }
   const totals = { open: 0, merged: 0, declined: 0, none: 0 }
   let host: HostName | undefined
   for (const r of repos) {
@@ -899,6 +911,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return state ? { alive, state } : { alive }
   })
   orca.panels.handle('bitbucket.connect', (input) => connectBitbucket(orca, input))
+  orca.panels.handle('bitbucket.status', () => bitbucketStatus(orca))
   orca.panels.handle('bitbucket.disconnect', async () => {
     await orca.secrets.delete('bitbucket')
     return { ok: true as const }
