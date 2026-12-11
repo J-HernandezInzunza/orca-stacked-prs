@@ -37,6 +37,11 @@
       "path": "assets/screenshot-atlassian.png",
       "alt": "The Atlassian page before connecting, with email, API token and Jira team fields, beside it after: connected, a token saved.",
       "caption": "Connect Bitbucket and set your Jira team in one place"
+    },
+    {
+      "path": "assets/screenshot-claude.png",
+      "alt": "A stack whose restack conflicted, with Claude Code resolving it, beside the same stack once it's done: the branch on its parent, waiting for a push.",
+      "caption": "Claude Code resolves a rebase conflict, when you let it"
     }
   ],
   "engines": {
@@ -63,6 +68,23 @@
         "type": "string",
         "multiline": true,
         "placeholder": "you@old-company.com"
+      },
+      {
+        "key": "conflicts",
+        "title": "Resolve rebase conflicts with Claude Code",
+        "description": "When Restack or Update hits a conflict, it's aborted and nothing changes. Claude Code (if it's installed) can redo the rebase in a terminal of that workspace and resolve it, without pushing or forcing anything. Ask: the conflict offers it, one press to start. Automatically: it starts at once. Never: it isn't offered.",
+        "type": "string",
+        "enum": [
+          "ask",
+          "auto",
+          "never"
+        ],
+        "enumLabels": [
+          "Ask each time",
+          "Automatically",
+          "Never"
+        ],
+        "default": "ask"
       },
       {
         "key": "orcaCli",

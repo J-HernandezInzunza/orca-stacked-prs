@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { checkBitbucket, readBitbucketAuth, type BitbucketAuth } from './bitbucket'
+import { findClaude } from './claude'
 import { prHost } from './hosts'
 import { jiraTeam, ticketUrl } from './jira'
 import { DECLINED_WORD, KNOWN_HOSTS, readStackPrs, type HostName, type NoHost, type PrHost, type StackPrs } from './pr-host'
@@ -727,14 +728,13 @@ export function shellQuote(text: string): string {
  * The prompt goes on its command line: Orca's agent.launch types it in "once the agent is ready"
  * and gave up on Claude Code 2.1.332 (`agent_launch_terminal_not_running_agent`), leaving it idle.
  */
-async function handToAgent(orca: OrcaWorkerApi, place: Place, result: RestackResult): Promise<RestackResult> {
-  if (result.kind !== 'conflict') return result
+async function handToAgent(orca: OrcaWorkerApi, place: Place, result: Extract<RestackResult, { kind: 'conflict' }>, claude: string): Promise<RestackResult> {
   if (!place.id) return { ...result, agentError: `No Orca workspace at ${place.path} to start Claude Code in.` }
   try {
     const { terminalId } = await orca.host.call('terminal.create', {
       workspaceId: place.id,
       title: 'Claude Code: resolve stack',
-      command: `claude ${shellQuote(resolvePrompt(result.redo))}`
+      command: `${shellQuote(claude)} ${shellQuote(resolvePrompt(result.redo))}`
     })
     for (const branch of result.redo.branches) orca.panels.post('stack.progress', { branch, phase: 'resolving' })
     return { ...result, agent: { terminalId, branches: result.redo.branches } }
@@ -756,16 +756,34 @@ async function agentState(orca: OrcaWorkerApi, workspaceId: string, terminalId: 
 
 type Rebase = (place: Place, prs: PrsView) => Promise<RestackResult>
 
+/** The conflicts setting: offer Claude Code and wait for a yes (the default), start it at once, or never. */
+type ConflictMode = 'ask' | 'auto' | 'never'
+
+async function conflictMode(orca: OrcaWorkerApi): Promise<ConflictMode> {
+  const setting = await orca.settings.get('conflicts')
+  return setting === 'auto' || setting === 'never' ? setting : 'ask'
+}
+
+/** What a conflict gets from Claude Code under `mode`: started, offered, or why it isn't. */
+async function withClaude(orca: OrcaWorkerApi, place: Place, result: RestackResult, mode: ConflictMode): Promise<RestackResult> {
+  if (result.kind !== 'conflict') return result
+  if (mode === 'never') return { ...result, claude: 'off' }
+  const claude = findClaude(process.env)
+  if (!claude) return { ...result, claude: 'missing' }
+  return mode === 'auto' ? handToAgent(orca, place, result, claude) : { ...result, claude: 'available' }
+}
+
 /**
  * Runs Restack or Update in a worktree with one of the stack's branches checked out. The PRs let
  * Restack tell a branch that skips another repo's number from one whose parent is gone, and Update
  * spot a squash-merged parent.
  */
-async function rebaseStack(orca: OrcaWorkerApi, key: string, repo: string | undefined, name: string, rebase: Rebase): Promise<RestackResult> {
+async function rebaseStack(orca: OrcaWorkerApi, key: string, repo: string | undefined, name: string, rebase: Rebase, mode?: ConflictMode): Promise<RestackResult> {
   const place = await stackWorktree(orca, key, repo)
   if ('refused' in place) return { kind: 'refused', reason: 'no-stack', detail: place.refused }
   try {
-    const result = await handToAgent(orca, place, await rebase(place, await repoPrs(orca, place.path, key)))
+    const rebased = await rebase(place, await repoPrs(orca, place.path, key))
+    const result = await withClaude(orca, place, rebased, mode ?? (await conflictMode(orca)))
     orca.log(`${name} ${key} in ${place.path}: ${result.kind} ${JSON.stringify(result)}`)
     return result
   } catch (error) {
@@ -776,11 +794,11 @@ async function rebaseStack(orca: OrcaWorkerApi, key: string, repo: string | unde
 
 const progress = (orca: OrcaWorkerApi) => (event: ProgressEvent) => orca.panels.post('stack.progress', event)
 
-const restackStack = (orca: OrcaWorkerApi, key: string, repo?: string) =>
-  rebaseStack(orca, key, repo, 'restack', (place, prs) => restack(runGit, place.path, progress(orca), prs))
+const restackStack = (orca: OrcaWorkerApi, key: string, repo?: string, mode?: ConflictMode) =>
+  rebaseStack(orca, key, repo, 'restack', (place, prs) => restack(runGit, place.path, progress(orca), prs), mode)
 
-const updateStack = (orca: OrcaWorkerApi, key: string, repo?: string) =>
-  rebaseStack(orca, key, repo, 'update', (place, prs) => updateFromDefault(runGit, place.path, prs, progress(orca)))
+const updateStack = (orca: OrcaWorkerApi, key: string, repo?: string, mode?: ConflictMode) =>
+  rebaseStack(orca, key, repo, 'update', (place, prs) => updateFromDefault(runGit, place.path, prs, progress(orca)), mode)
 
 async function fetchStack(orca: OrcaWorkerApi, key?: string, repo?: string): Promise<{ ok: true } | { ok: false; message: string }> {
   // No key yet: the first look at a workspace fetches before its stack is read. No folder, nothing to fetch.
@@ -884,6 +902,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('stack.push', ({ key, repo, anyway, overwrite }) => pushStack(orca, key, repo, anyway, overwrite ?? false))
   orca.panels.handle('stack.fix', ({ key, repo, branch, fix }) => fixStack(orca, key, repo, branch, fix))
   orca.panels.handle('stack.update', ({ key, repo }) => updateStack(orca, key, repo))
+  // The person said yes to Claude Code: redo the rebase from git and hand its conflict over.
+  orca.panels.handle('agent.resolve', ({ key, repo, action }) => (action === 'update' ? updateStack : restackStack)(orca, key, repo, 'auto'))
   // `orca plugin dev request` sends null when given no data.
   orca.panels.handle('stack.fetch', (input) => fetchStack(orca, input?.key, input?.repo))
   orca.panels.handle('pr.retarget', ({ key, repo, branch }) => retargetBranch(orca, key, repo, branch))

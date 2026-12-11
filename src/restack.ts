@@ -34,6 +34,11 @@ export type RestackResult =
       agent?: { terminalId: string; branches: string[] }
       /** Why Claude Code couldn't be started, if it couldn't. */
       agentError?: string
+      /**
+       * Whether Claude Code can be offered for it: `available` (asked first, the default setting), `off`
+       * (the setting says never), `missing` (not installed). Absent once it's been started.
+       */
+      claude?: 'available' | 'off' | 'missing'
     }
 
 /**

@@ -38,7 +38,9 @@ const PANEL_SHOTS = [
   ['showcase-repos', 'light'],
   ['showcase-bitbucket', 'light'],
   ['showcase-atlassian', 'dark'],
-  ['showcase-atlassian-connected', 'dark']
+  ['showcase-atlassian-connected', 'dark'],
+  ['showcase-claude-working', 'light'],
+  ['showcase-claude-finished', 'light']
 ]
 
 /** Each image: its file, its theme, its copy, and the panels it stages. Alt text and captions live in orca-plugin.json. */
@@ -83,6 +85,14 @@ const IMAGES = [
     lede: 'Bitbucket and your Jira team, on one page with one Save.',
     body: "The token is checked with Bitbucket before it's saved, kept in Orca's encrypted secrets, and never shown again.",
     panels: ['showcase-atlassian-dark', 'showcase-atlassian-connected-dark']
+  },
+  {
+    file: 'screenshot-claude.png',
+    theme: 'light',
+    title: 'Conflicts, handed off',
+    lede: 'When a restack conflicts, Claude Code can redo it and resolve it, one press away.',
+    body: "It works in a terminal of that workspace and never pushes or forces anything. Ask each time, start automatically, or never: it's a setting.",
+    panels: ['showcase-claude-working-light', 'showcase-claude-finished-light']
   }
 ]
 

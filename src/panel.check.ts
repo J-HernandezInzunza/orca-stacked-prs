@@ -3,7 +3,7 @@
 // `all-merged` answers the panel's requests directly: every PR merged, so Close out takes Restack's place.
 // `showcase-*` are one invented machine (testing/showcase.ts) with a different workspace focused: the list,
 // a stack with open PRs and CI, a ticket across two repos, the Bitbucket stack before connecting, and the
-// Atlassian page before and after connecting.
+// Atlassian page before and after connecting, and Claude Code resolving APP-51's conflict, then done.
 // The listing images are drawn from them (`npm run shots`), so they agree with each other.
 // `bitbucket-rejected` is the showcase's Bitbucket stack with a saved token Bitbucket refuses.
 import { fileURLToPath } from 'node:url'
@@ -51,6 +51,8 @@ export default defineCheck({
   'showcase-bitbucket': showcase('APP-57', { bitbucket: false }),
   'showcase-atlassian': showcase(null, { bitbucket: false, atlassian: true }),
   'showcase-atlassian-connected': showcase(null, { atlassian: true }),
+  'showcase-claude-working': showcase('APP-51', { claude: 'working' }),
+  'showcase-claude-finished': showcase('APP-51', { claude: 'finished' }),
   'bitbucket-rejected': (() => {
     const scenario = showcase('APP-57', { bitbucket: false })
     return {

@@ -9,9 +9,10 @@ when you install it. It handles your repos' branches and, on Bitbucket, an API t
   workspace's first look fetch from origin, which changes no branch. Restack, Update, Push, the fixes and
   Close out change branches only when you press them, and Push and Close out's deletes use a lease on the
   tip you saw.
-- **A terminal only for Claude Code.** When a Restack or Update you pressed hits a conflict, it opens a
-  terminal in that workspace and starts Claude Code with a prompt to resolve it, which tells it never to
-  push or force anything.
+- **A terminal only for Claude Code, when you let it.** When a Restack or Update hits a conflict and
+  Claude Code is installed, it opens a terminal in that workspace and starts Claude Code with a prompt to
+  resolve it, which tells it never to push or force anything. By default it asks first, one press per
+  conflict; the setting can make it start automatically, or never.
 - **Your Bitbucket token stays in Orca's encrypted secrets.** It's checked with Bitbucket before it's
   saved, sent only to `api.bitbucket.org`, and never comes back to the panel, not even in part.
 - **GitHub through your `gh`.** It never sees a GitHub token; `gh` uses its own sign-in.
