@@ -98,8 +98,11 @@ export type CloseOutView = CloseOutPlan | { kind: 'no-stack' } | { kind: 'not-yo
 /** One step of the close-out check, as the panel lists it: waiting, running, done, or failed with why. */
 export type CheckStep = { id: string; label: string; state: 'waiting' | 'running' | 'done' | 'failed'; message?: string }
 
-/** The close-out check: the plan, and each step taken to get it (fetching every repo first). */
-export type CloseOutCheck = { view: CloseOutView; steps: CheckStep[] }
+/**
+ * The close-out check: the plan, and each step taken to get it (fetching every repo first). `cli` is the
+ * orcaCli setting: off, nothing is marked Completed or removed, since only Orca's CLI can do either.
+ */
+export type CloseOutCheck = { view: CloseOutView; steps: CheckStep[]; cli: boolean }
 
 /**
  * One copy of a branch to delete, as the review showed it; `optIn` when its PR was declined and the
