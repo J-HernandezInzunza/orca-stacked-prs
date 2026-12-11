@@ -1,7 +1,14 @@
 {
   "name": "orca-stacked-prs",
   "private": true,
-  "description": "Dev tooling only (type checks). The plugin loads without a build step and ships none of this.",
+  "description": "Dev tooling only (type checks, tests, listing images). The plugin loads without a build step and ships none of this.",
+  "scripts": {
+    "typecheck": "orca plugin types . && tsc -p .",
+    "test": "orca plugin test .",
+    "check": "orca plugin check .",
+    "validate": "orca plugin validate .",
+    "shots": "node tools/shots.mjs"
+  },
   "devDependencies": {
     "@types/node": "22.10.2",
     "typescript": "5.6.3"
