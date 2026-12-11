@@ -56,7 +56,7 @@ const IMAGES = [
     file: 'screenshot-light.png',
     theme: 'light',
     title: 'Stacked PRs',
-    lede: 'Every stack on this machine, sorted by whose it is.',
+    lede: 'Every stack on this machine, yours first.',
     body: 'Each stack shows its branches with their PRs and CI. Restack after a fix, update from develop, push with a lease.',
     panels: ['showcase-list-light', 'showcase-stack-light']
   },
@@ -64,7 +64,7 @@ const IMAGES = [
     file: 'screenshot-dark.png',
     theme: 'dark',
     title: 'Stacked PRs',
-    lede: 'Every stack on this machine, sorted by whose it is.',
+    lede: 'Every stack on this machine, yours first.',
     body: 'Each stack shows its branches with their PRs and CI. Restack after a fix, update from develop, push with a lease.',
     panels: ['showcase-list-dark', 'showcase-stack-dark']
   },
