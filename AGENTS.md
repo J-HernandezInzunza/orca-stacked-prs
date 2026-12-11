@@ -1,6 +1,6 @@
 # stacked-prs: notes for agents
 
-Read [README.md](./README.md) for what the plugin does and its dev loop. This file holds what the code and types won't tell you.
+Read [README.md](./README.md) for what the plugin does and [CONTRIBUTING.md](./CONTRIBUTING.md) for its dev loop and code map. This file holds what the code and types won't tell you.
 
 ## The panel names the stack; the worker checks it
 
