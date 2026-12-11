@@ -768,7 +768,7 @@ async function conflictMode(orca: OrcaWorkerApi): Promise<ConflictMode> {
 async function withClaude(orca: OrcaWorkerApi, place: Place, result: RestackResult, mode: ConflictMode): Promise<RestackResult> {
   if (result.kind !== 'conflict') return result
   if (mode === 'never') return { ...result, claude: 'off' }
-  const claude = findClaude(process.env)
+  const claude = await findClaude(process.env)
   if (!claude) return { ...result, claude: 'missing' }
   return mode === 'auto' ? handToAgent(orca, place, result, claude) : { ...result, claude: 'available' }
 }
