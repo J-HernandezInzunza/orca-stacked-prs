@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
-- Claude Code on a conflict is now your choice: **Resolve rebase conflicts with Claude Code** in Settings asks each time by default (one press on the conflict), or starts automatically, or never. It's offered only when Claude Code is installed, and the terminal runs the `claude` that was found.
+- Claude Code on a conflict is now your choice: **Resolve rebase conflicts with Claude Code** in Settings asks each time by default (one press on the conflict's **Resolve with Claude Code**), or starts automatically, or never. Before, it started on every conflict.
+- Claude Code is offered only when it's installed, found on `PATH`, where its installer puts it, under nvm, volta, asdf or bun, or through your login shell; the terminal runs the one that was found. Without it, the conflict says how to get it.
+- A listing image of Claude Code resolving a conflict.
+- CONTRIBUTING.md and SECURITY.md, a bug report form, and badges.
 
 ## 0.1.0
 
