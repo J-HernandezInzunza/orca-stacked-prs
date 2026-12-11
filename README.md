@@ -15,7 +15,7 @@ See and keep stacked PR branches on their parents, in Orca's sidebar.
 
 An [Orca](https://orca.dev) plugin for stacked branches: a ticket's work split into `<KEY>_1`, `_2`, `_3`, each PR targeting the one below. The right sidebar shows every stack on this machine, and each stack's branches on their parents with their PRs and CI, from GitHub or Bitbucket. It restacks after a fix, updates from develop, pushes with a lease, and closes a stack out once it's merged.
 
-**Status: early development** (0.1.0). Expect rough edges; [issues](https://github.com/J-HernandezInzunza/orca-stacked-prs/issues) are welcome.
+**Status: early development.** Expect rough edges; [issues](https://github.com/J-HernandezInzunza/orca-stacked-prs/issues) are welcome.
 
 ## Install
 
