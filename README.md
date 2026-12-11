@@ -123,7 +123,7 @@ orca plugin dev request . stack.get --json
 
 ### Listing images
 
-`assets/` holds the icon, cover and screenshots `orca-plugin.json` lists. They're drawn from the real panel on the invented scenarios in `src/panel.check.ts`, so after a UI change, regenerate them before tagging a release:
+`assets/` holds the icon, cover and screenshots `orca-plugin.json` lists. They're drawn from the real panel on one invented machine (`src/testing/showcase.ts`, the `showcase-*` scenarios in `src/panel.check.ts`), so they agree with each other. After a UI change, regenerate them before tagging a release:
 
 ```sh
 npm run shots                     # minimize Orca's window first; needs Chrome, Chromium or Edge

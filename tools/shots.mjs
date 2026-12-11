@@ -1,5 +1,6 @@
-// Makes the listing's images in assets/ (what orca-plugin.json lists) from the real panel on the
-// invented scenarios in src/panel.check.ts. Run it after a UI change, before tagging a release:
+// Makes the listing's images in assets/ (what orca-plugin.json lists) from the real panel on one
+// invented machine (src/testing/showcase.ts), focused differently for each panel, so the images agree.
+// Run it after a UI change, before tagging a release:
 //
 //   npm run shots                       # Orca's window must be minimized (orca plugin shot needs it)
 //   npm run shots -- --chrome /path/to/chrome
@@ -30,12 +31,12 @@ const arg = (name) => {
 
 /** Each panel the images use: a check scenario in a theme. */
 const PANEL_SHOTS = [
-  ['list', 'light'],
-  ['list', 'dark'],
-  ['stack-prs', 'light'],
-  ['stack-prs', 'dark'],
-  ['two-repos', 'light'],
-  ['connect-bitbucket', 'light']
+  ['showcase-list', 'light'],
+  ['showcase-list', 'dark'],
+  ['showcase-stack', 'light'],
+  ['showcase-stack', 'dark'],
+  ['showcase-repos', 'light'],
+  ['showcase-bitbucket', 'light']
 ]
 
 /** Each image: its file, its theme, its copy, and the panels it stages. Alt text and captions live in orca-plugin.json. */
@@ -47,7 +48,7 @@ const IMAGES = [
     title: 'Stacked PRs',
     lede: "Stacked branches in Orca's sidebar, with every PR and build beside them.",
     points: ['Restack, update from develop and push the whole stack', 'PRs and CI from GitHub or Bitbucket', 'Close out a merged stack in one pass'],
-    panels: ['list-dark', 'stack-prs-dark']
+    panels: ['showcase-list-dark', 'showcase-stack-dark']
   },
   {
     file: 'screenshot-light.png',
@@ -55,7 +56,7 @@ const IMAGES = [
     title: 'Stacked PRs',
     lede: 'Every stack on this machine, sorted by whose it is.',
     body: 'Each stack shows its branches with their PRs and CI. Restack after a fix, update from develop, push with a lease.',
-    panels: ['list-light', 'stack-prs-light']
+    panels: ['showcase-list-light', 'showcase-stack-light']
   },
   {
     file: 'screenshot-dark.png',
@@ -63,7 +64,7 @@ const IMAGES = [
     title: 'Stacked PRs',
     lede: 'Every stack on this machine, sorted by whose it is.',
     body: 'Each stack shows its branches with their PRs and CI. Restack after a fix, update from develop, push with a lease.',
-    panels: ['list-dark', 'stack-prs-dark']
+    panels: ['showcase-list-dark', 'showcase-stack-dark']
   },
   {
     file: 'screenshot-repos.png',
@@ -71,7 +72,7 @@ const IMAGES = [
     title: 'Across repos and hosts',
     lede: 'A ticket split across repos is one stack, with a tab per repo.',
     body: "Bitbucket connects once with an API token, checked with Bitbucket before it's saved. GitHub goes through gh.",
-    panels: ['two-repos-light', 'connect-bitbucket-light']
+    panels: ['showcase-repos-light', 'showcase-bitbucket-light']
   }
 ]
 
