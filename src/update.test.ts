@@ -75,17 +75,50 @@ test('a merged parent whose branch still exists on origin drops out too', async 
   assert.equal(result.kind === 'done' && result.dropped?.join(), 'PROJ-1_1')
 })
 
-test('a squash-merged parent stops the update with a message, whether its branch is kept or deleted', async () => {
-  f = makeFixture()
-  // Two commits on _1: squashed, they land as one that matches neither.
+/** `_1` with two commits, then `_2` (and `_3`) with one each, all pushed. */
+function makeTwoCommitBottom(count: number) {
   makeStack(f, 'PROJ-1', 1)
   f.commit('PROJ-1-1b')
   f.git('push', '-q', 'origin', 'PROJ-1_1')
-  f.git('checkout', '-q', '-b', 'PROJ-1_2')
-  f.commit('PROJ-1-2')
-  f.git('push', '-q', '-u', 'origin', 'PROJ-1_2')
+  for (let n = 2; n <= count; n++) {
+    f.git('checkout', '-q', '-b', `PROJ-1_${n}`)
+    f.commit(`PROJ-1-${n}`)
+    f.git('push', '-q', '-u', 'origin', `PROJ-1_${n}`)
+  }
+}
+
+test('a squash of several commits is found by its whole change, from git alone: only the branches above move', async () => {
+  f = makeFixture()
+  makeTwoCommitBottom(3)
+  // Squashed, _1's two commits land as one that matches neither; a teammate's commit lands first.
+  moveOriginDevelop(() => {
+    f.commit('teammate-change')
+    f.git('merge', '-q', '--squash', 'PROJ-1_1')
+    f.git('commit', '-q', '-m', 'PROJ-1_1 squashed')
+  })
+  const result = await updateFromDefault(runGit, f.repo, null)
+  assert.deepEqual(result, { kind: 'done', moved: ['PROJ-1_2', 'PROJ-1_3'], dropped: ['PROJ-1_1'] })
+  assert.ok(isAncestor('refs/remotes/origin/develop', 'PROJ-1_2'), '_2 sits on develop')
+  assert.equal(f.git('rev-list', '--count', 'refs/remotes/origin/develop..PROJ-1_2'), '1', "only _2's own commit is on top")
+  assert.equal(f.git('rev-list', '--count', 'PROJ-1_2..PROJ-1_3'), '1', "only _3's own commit is on _2")
+
+  const stack = await discoverStack(runGit, f.repo)
+  assert.ok(stack.kind === 'stack')
+  const [one, two] = stack.entries
+  assert.ok(one.inDefault && one.merged, '_1 reads merged')
+  assert.equal(two.parent, 'develop')
+  assert.equal(two.parentReason, 'merged-previous')
+  assert.equal(two.behind, 0)
+})
+
+test('a squash whose change was edited while merging stops the update, whether its branch is kept or deleted', async () => {
+  f = makeFixture()
+  makeTwoCommitBottom(2)
+  // The squash commit carries a change _1 doesn't have, so it isn't _1's whole change.
   moveOriginDevelop(() => {
     f.git('merge', '-q', '--squash', 'PROJ-1_1')
+    writeFileSync(join(f.repo, 'fixup-on-merge'), 'x')
+    f.git('add', 'fixup-on-merge')
     f.git('commit', '-q', '-m', 'PROJ-1_1 squashed')
   })
   const merged: PrInfo = { id: 1, url: 'u', title: 't', state: 'MERGED', draft: false, destination: 'develop', sourceCommit: null, host: 'Bitbucket' }

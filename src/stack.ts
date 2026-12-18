@@ -2,13 +2,17 @@
 // branches `<KEY>_<n>`, `_1` targets the default branch, `_n` targets `_<n-1>`, and a parent
 // that merged falls through to the default branch, whether or not origin kept it. A stack can start above `_1`
 // when its numbering carries on from another repo's stack for the same ticket: its lowest branch
-// targets the default branch. Read-only: never fetches.
+// targets the default branch. Read-only: never fetches, and moves no refs.
 import { execFile } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseStackBranch } from './names'
 
-export type Git = (cwd: string, args: string[]) => Promise<{ code: number; stdout: string; stderr?: string }>
+export type Git = (
+  cwd: string,
+  args: string[],
+  env?: Record<string, string>
+) => Promise<{ code: number; stdout: string; stderr?: string }>
 
 export type ParentReason =
   /** `_1`, or the lowest branch when nothing below it exists in this repo: targets the default branch. */
@@ -52,7 +56,8 @@ export type StackEntry = {
   mergedInto: string | null
   /**
    * Every commit on it is already in origin's default branch (merged, or nothing of its own), as is or
-   * as the same change under another id (rebased or cherry-picked onto it, or a one-commit squash).
+   * as the same change under another id (rebased or cherry-picked onto it, or squashed: one commit
+   * for all of them, unless the squash was edited while merging).
    */
   inDefault: boolean
   /**
@@ -123,11 +128,21 @@ export async function forkPoint(git: Git, repo: string, branch: string, parent: 
   return null
 }
 
+/** Fixed for the squash check's commit, so the same tree on the same base is always the same object. */
+const SQUASH_CHECK_ENV = {
+  GIT_AUTHOR_NAME: 'stacked-prs',
+  GIT_AUTHOR_EMAIL: 'stacked-prs@localhost',
+  GIT_AUTHOR_DATE: '@0 +0000',
+  GIT_COMMITTER_NAME: 'stacked-prs',
+  GIT_COMMITTER_EMAIL: 'stacked-prs@localhost',
+  GIT_COMMITTER_DATE: '@0 +0000'
+}
+
 export const DEFAULT_BRANCH_CANDIDATES = ['develop', 'main', 'master']
 
-export const runGit: Git = (cwd, args) =>
+export const runGit: Git = (cwd, args, env) =>
   new Promise((resolve) => {
-    execFile('git', args, { cwd, encoding: 'utf8' }, (error, stdout, stderr) => {
+    execFile('git', args, { cwd, encoding: 'utf8', ...(env ? { env: { ...process.env, ...env } } : {}) }, (error, stdout, stderr) => {
       const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0
       resolve({ code, stdout: stdout.trim(), stderr: stderr.trim() })
     })
@@ -200,14 +215,31 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
     }
   }
 
+  // Several commits squashed into one: the branch's whole change, as one commit on its merge base, is
+  // in the default branch. The commit is written but never referenced, with fixed names and dates so
+  // reading the same branch again writes nothing new.
+  const squashedIn = async (ref: string, defaultRef: string) => {
+    const base = await run('merge-base', defaultRef, ref)
+    if (base.code !== 0) return false
+    const whole = await git(repo, ['commit-tree', `${ref}^{tree}`, '-p', base.stdout, '-m', 'stacked-prs squash check'], SQUASH_CHECK_ENV)
+    if (whole.code !== 0) return false
+    return (await run('cherry', defaultRef, whole.stdout)).stdout === `- ${whole.stdout}`
+  }
+
   // In the default branch: an ancestor of it, or each of its own commits is there under another id
-  // (`git cherry` marks those `-`), which leaves it merged without a merge commit.
-  const landed = async (ref: string): Promise<'ancestor' | 'patch' | null> => {
-    if (defaultRef === null) return null
-    if (await ok('merge-base', '--is-ancestor', ref, defaultRef)) return 'ancestor'
-    const cherry = await run('cherry', defaultRef, ref)
-    if (cherry.code !== 0 || !cherry.stdout) return null
-    return cherry.stdout.split('\n').every((line) => line.startsWith('-')) ? 'patch' : null
+  // (`git cherry` marks those `-`), or all of them as one squash, which leaves it merged without a merge commit.
+  const landedAs = new Map<string, Promise<'ancestor' | 'patch' | null>>()
+  const landed = (ref: string): Promise<'ancestor' | 'patch' | null> => {
+    if (!landedAs.has(ref)) landedAs.set(ref, (async () => {
+      if (defaultRef === null) return null
+      if (await ok('merge-base', '--is-ancestor', ref, defaultRef)) return 'ancestor'
+      const cherry = await run('cherry', defaultRef, ref)
+      if (cherry.code !== 0 || !cherry.stdout) return null
+      const lines = cherry.stdout.split('\n')
+      if (lines.every((line) => line.startsWith('-'))) return 'patch'
+      return lines.length > 1 && (await squashedIn(ref, defaultRef)) ? 'patch' : null
+    })())
+    return landedAs.get(ref)!
   }
 
   // Merged: every copy there is (local, origin) has landed in the default branch. Origin may keep a merged

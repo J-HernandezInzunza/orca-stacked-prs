@@ -154,10 +154,18 @@ function checkBottomPr(bottom: StackEntry | undefined, defaultBranch: string, by
   }
 }
 
+/** The merged branch `bottom` was built on, as a ref, when its parent fell through to the default branch. */
+function mergedBelow(entries: StackEntry[], bottom: StackEntry | undefined): string | null {
+  if (bottom?.parentReason !== 'merged-previous') return null
+  const below = entries.filter((e) => e.position < bottom.position).pop()
+  if (!below) return null
+  return below.local ? `refs/heads/${below.branch}` : `refs/remotes/origin/${below.branch}`
+}
+
 /**
  * The rebase for each branch in `chain`, bottom up: the first onto `base` (Update: the default
- * branch) or, without one, onto its parent like the rest. Each moves only its own commits (from its
- * fork point on its parent), so a fix on a middle branch reaches the ones above it, and a branch
+ * branch), from where it leaves `builtOn` when given, or, without a base, onto its parent like the
+ * rest. Each moves only its own commits (from its fork point on its parent), so a fix on a middle branch reaches the ones above it, and a branch
  * left on an old copy of its parent comes back onto the new one. Worked out before anything moves.
  */
 async function planSteps(
@@ -165,12 +173,15 @@ async function planSteps(
   repo: string,
   chain: StackEntry[],
   base: string | null,
-  defaultRef: string | null
+  defaultRef: string | null,
+  builtOn: string | null = null
 ): Promise<RebaseStep[]> {
   const steps: RebaseStep[] = []
   for (const [i, entry] of chain.entries()) {
     if (i === 0 && base) {
-      steps.push({ branch: entry.branch, onto: base, upstream: null })
+      // Built on a squash-merged branch, it leaves that one's commits behind: the squash has them.
+      const upstream = builtOn ? await forkPoint(git, repo, `refs/heads/${entry.branch}`, builtOn, defaultRef) : null
+      steps.push({ branch: entry.branch, onto: base, upstream })
       continue
     }
     const parent = entry.parent!
@@ -315,7 +326,7 @@ export async function updateFromDefault(
   const onLatest = (await git(repo, ['merge-base', '--is-ancestor', onto, `refs/heads/${chain[0].branch}`])).code === 0
   if (onLatest && !chain.slice(1).some((e) => (e.behind ?? 0) > 0)) return { kind: 'done', moved: [], dropped }
 
-  const steps = await planSteps(git, repo, chain, `origin/${stack.defaultBranch}`, onto)
+  const steps = await planSteps(git, repo, chain, `origin/${stack.defaultBranch}`, onto, mergedBelow(stack.entries, chain[0]))
   const result = await rebaseSteps(git, repo, steps, stack.current, onProgress)
   return result.kind === 'done' ? { ...result, dropped } : result
 }

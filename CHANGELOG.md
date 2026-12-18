@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A bottom PR squash-merged from several commits now reads as merged, so Update from develop lands the branches above it on develop with only their own commits, instead of asking you to rebase by hand.
+
 ## 0.2.1
 
 - The listing's description no longer spells out the branch naming.
