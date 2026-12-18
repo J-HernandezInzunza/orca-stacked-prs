@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A bottom PR squash-merged from several commits now reads as merged, so Update from develop lands the branches above it on develop with only their own commits, instead of asking you to rebase by hand.
+- Push after landing a stack on develop past a merged branch no longer holds the branches above it for "commits origin has": those were the merged branch's own, already in develop as a squash.
+
 ## 0.2.1
 
 - The listing's description no longer spells out the branch naming.

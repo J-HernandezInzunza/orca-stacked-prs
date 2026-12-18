@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, assert, test } from 'orca/testing'
 import type { PrInfo } from './pr-host'
-import { fetchOrigin, push, updateFromDefault, type ProgressEvent } from './restack'
+import { fetchOrigin, push, restack, updateFromDefault, type ProgressEvent } from './restack'
 import { discoverStack, runGit } from './stack'
 import { makeFixture, makeStack, type Fixture } from './testing/fixture'
 
@@ -75,17 +75,116 @@ test('a merged parent whose branch still exists on origin drops out too', async 
   assert.equal(result.kind === 'done' && result.dropped?.join(), 'PROJ-1_1')
 })
 
-test('a squash-merged parent stops the update with a message, whether its branch is kept or deleted', async () => {
-  f = makeFixture()
-  // Two commits on _1: squashed, they land as one that matches neither.
+/** `_1` with two commits, then `_2` (and `_3`) with one each, all pushed. */
+function makeTwoCommitBottom(count: number) {
   makeStack(f, 'PROJ-1', 1)
   f.commit('PROJ-1-1b')
   f.git('push', '-q', 'origin', 'PROJ-1_1')
-  f.git('checkout', '-q', '-b', 'PROJ-1_2')
-  f.commit('PROJ-1-2')
-  f.git('push', '-q', '-u', 'origin', 'PROJ-1_2')
+  for (let n = 2; n <= count; n++) {
+    f.git('checkout', '-q', '-b', `PROJ-1_${n}`)
+    f.commit(`PROJ-1-${n}`)
+    f.git('push', '-q', '-u', 'origin', `PROJ-1_${n}`)
+  }
+}
+
+test('a squash of several commits is found by its whole change, from git alone: only the branches above move', async () => {
+  f = makeFixture()
+  makeTwoCommitBottom(3)
+  // Squashed, _1's two commits land as one that matches neither; a teammate's commit lands first.
+  moveOriginDevelop(() => {
+    f.commit('teammate-change')
+    f.git('merge', '-q', '--squash', 'PROJ-1_1')
+    f.git('commit', '-q', '-m', 'PROJ-1_1 squashed')
+  })
+  const result = await updateFromDefault(runGit, f.repo, null)
+  assert.deepEqual(result, { kind: 'done', moved: ['PROJ-1_2', 'PROJ-1_3'], dropped: ['PROJ-1_1'] })
+  assert.ok(isAncestor('refs/remotes/origin/develop', 'PROJ-1_2'), '_2 sits on develop')
+  assert.equal(f.git('rev-list', '--count', 'refs/remotes/origin/develop..PROJ-1_2'), '1', "only _2's own commit is on top")
+  assert.equal(f.git('rev-list', '--count', 'PROJ-1_2..PROJ-1_3'), '1', "only _3's own commit is on _2")
+
+  const stack = await discoverStack(runGit, f.repo)
+  assert.ok(stack.kind === 'stack')
+  const [one, two] = stack.entries
+  assert.ok(one.inDefault && one.merged, '_1 reads merged')
+  assert.equal(two.parent, 'develop')
+  assert.equal(two.parentReason, 'merged-previous')
+  assert.equal(two.behind, 0)
+})
+
+/** Squash-merges `_1` into origin's develop after a teammate's commit, without fetching. */
+function squashBottomOnOrigin() {
+  moveOriginDevelop(() => {
+    f.commit('teammate-change')
+    f.git('merge', '-q', '--squash', 'PROJ-1_1')
+    f.git('commit', '-q', '-m', 'PROJ-1_1 squashed')
+  })
+}
+
+test('after a squash, Restack leaves the stack on develop rather than putting _1 back under _2', async () => {
+  f = makeFixture()
+  makeTwoCommitBottom(3)
+  squashBottomOnOrigin()
+  assert.equal((await updateFromDefault(runGit, f.repo, null)).kind, 'done')
+  const tips = ['PROJ-1_2', 'PROJ-1_3'].map((b) => f.git('rev-parse', b))
+  assert.deepEqual(await restack(runGit, f.repo), { kind: 'done', moved: [] })
+  assert.deepEqual(['PROJ-1_2', 'PROJ-1_3'].map((b) => f.git('rev-parse', b)), tips, 'nothing moved')
+  assert.equal(f.git('rev-list', '--count', 'refs/remotes/origin/develop..PROJ-1_2'), '1', "_1's commits stay out")
+})
+
+test('after a squash, Push sends the branches above it with nothing to Restack or Update first', async () => {
+  f = makeFixture()
+  makeTwoCommitBottom(3)
+  squashBottomOnOrigin()
+  assert.equal((await updateFromDefault(runGit, f.repo, null)).kind, 'done')
+  assert.deepEqual(await push(runGit, f.repo, undefined, { checkBase: true }), { pushed: ['PROJ-1_2', 'PROJ-1_3'], failed: [] })
+  for (const b of ['PROJ-1_2', 'PROJ-1_3']) assert.equal(f.git('rev-parse', `refs/remotes/origin/${b}`), f.git('rev-parse', b))
+})
+
+test('a squashed _1 kept only on origin is still found, and _2 leaves its commits behind', async () => {
+  f = makeFixture()
+  makeTwoCommitBottom(2)
+  squashBottomOnOrigin()
+  f.git('branch', '-q', '-D', 'PROJ-1_1')
+  const result = await updateFromDefault(runGit, f.repo, null)
+  assert.deepEqual(result, { kind: 'done', moved: ['PROJ-1_2'], dropped: ['PROJ-1_1'] })
+  assert.equal(f.git('rev-list', '--count', 'refs/remotes/origin/develop..PROJ-1_2'), '1', "only _2's own commit is on top")
+})
+
+test('a local _1 with a commit added after its squash merge is not read as merged', async () => {
+  f = makeFixture()
+  makeTwoCommitBottom(2)
+  squashBottomOnOrigin()
+  f.git('checkout', '-q', 'PROJ-1_1')
+  f.commit('PROJ-1-1-after-merge')
+  f.git('checkout', '-q', 'PROJ-1_2')
+  const merged: PrInfo = { id: 1, url: 'u', title: 't', state: 'MERGED', draft: false, destination: 'develop', sourceCommit: null, host: 'Bitbucket' }
+  const before = f.git('rev-parse', 'PROJ-1_2')
+  const result = await updateFromDefault(runGit, f.repo, { kind: 'ok', byBranch: { 'PROJ-1_1': merged } })
+  assert.equal(result.kind === 'refused' && result.reason, 'squash-merged')
+  assert.equal(f.git('rev-parse', 'PROJ-1_2'), before, 'nothing moved')
+})
+
+test("reading a squashed stack again writes no new objects: the check's commit is the same each time", async () => {
+  f = makeFixture()
+  makeTwoCommitBottom(2)
+  squashBottomOnOrigin()
+  f.git('fetch', '-q', 'origin')
+  const loose = () => f.git('count-objects').split(' ')[0]
+  const first = await discoverStack(runGit, f.repo)
+  assert.ok(first.kind === 'stack' && first.entries[0].merged, '_1 reads merged')
+  const after = loose()
+  await discoverStack(runGit, f.repo)
+  assert.equal(loose(), after)
+})
+
+test('a squash whose change was edited while merging stops the update, whether its branch is kept or deleted', async () => {
+  f = makeFixture()
+  makeTwoCommitBottom(2)
+  // The squash commit carries a change _1 doesn't have, so it isn't _1's whole change.
   moveOriginDevelop(() => {
     f.git('merge', '-q', '--squash', 'PROJ-1_1')
+    writeFileSync(join(f.repo, 'fixup-on-merge'), 'x')
+    f.git('add', 'fixup-on-merge')
     f.git('commit', '-q', '-m', 'PROJ-1_1 squashed')
   })
   const merged: PrInfo = { id: 1, url: 'u', title: 't', state: 'MERGED', draft: false, destination: 'develop', sourceCommit: null, host: 'Bitbucket' }
