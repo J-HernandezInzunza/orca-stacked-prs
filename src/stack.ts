@@ -338,7 +338,10 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
       const originTip = onOrigin.has(position) ? await run('rev-parse', `refs/remotes/origin/${branch}`) : null
       needsPush = !originTip || originTip.stdout !== localTip.stdout
       if (originTip && needsPush) {
-        originOnly = await commitsOnlyIn(git, repo, `refs/remotes/origin/${branch}`, [`refs/heads/${branch}`], defaultRef)
+        // Merged branches below aren't work a push loses: squashed, their commits are in the default branch as one.
+        const mergedBelow = entries.filter((e) => e.inDefault).map((e) => refFor(e.position))
+        const ours = [`refs/heads/${branch}`, ...mergedBelow]
+        originOnly = await commitsOnlyIn(git, repo, `refs/remotes/origin/${branch}`, ours, defaultRef)
       }
     }
 
