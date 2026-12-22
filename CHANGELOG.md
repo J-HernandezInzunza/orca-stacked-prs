@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A new icon, with a lighter case that stands out on dark backgrounds.
+
 ## 0.3.0
 
 - A bottom PR squash-merged from several commits now reads as merged, so Update from develop lands the branches above it on develop with only their own commits, instead of asking you to rebase by hand.

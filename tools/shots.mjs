@@ -102,19 +102,24 @@ const IMAGES = [
   }
 ]
 
-/** The icon: three stacked branches, joined bottom to top. */
-const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+/** The icon: three stacked branches, the top one slipped out of line. icon.png and the cover are drawn from it. */
+const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- A stack of three branches. The top one has slipped out of line and is no longer joined to its parent. -->
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#23262e"/><stop offset="1" stop-color="#14161b"/></linearGradient>
+    <linearGradient id="case" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#454a60"/><stop offset="1" stop-color="#232631"/></linearGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#a79bff"/><stop offset="1" stop-color="#7f6ff0"/></linearGradient>
+    <linearGradient id="middle" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#6ba6ff"/><stop offset="1" stop-color="#3f7ff0"/></linearGradient>
+    <linearGradient id="bottom" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#5fd39a"/><stop offset="1" stop-color="#33ab6d"/></linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <path d="M152 136 V376" stroke="#4b5060" stroke-width="16" stroke-linecap="round"/>
-  <rect x="128" y="104" width="264" height="64" rx="20" fill="#8b7cf6"/>
-  <rect x="128" y="224" width="264" height="64" rx="20" fill="#4c8dff"/>
-  <rect x="128" y="344" width="264" height="64" rx="20" fill="#3fb977"/>
-  <circle cx="168" cy="136" r="14" fill="#14161b"/>
-  <circle cx="168" cy="256" r="14" fill="#14161b"/>
-  <circle cx="168" cy="376" r="14" fill="#14161b"/>
+  <rect width="1024" height="1024" rx="224" fill="url(#case)"/>
+  <rect x="7" y="7" width="1010" height="1010" rx="217" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="14"/>
+  <rect x="272" y="570" width="32" height="76" fill="#737b94"/>
+  <rect x="320" y="192" width="512" height="160" rx="54" fill="url(#top)"/>
+  <circle cx="416" cy="272" r="32" fill="#1b1e28"/>
+  <rect x="192" y="416" width="512" height="160" rx="54" fill="url(#middle)"/>
+  <circle cx="288" cy="496" r="32" fill="#1b1e28"/>
+  <rect x="192" y="640" width="512" height="160" rx="54" fill="url(#bottom)"/>
+  <circle cx="288" cy="720" r="32" fill="#1b1e28"/>
 </svg>`
 
 const THEMES = {
