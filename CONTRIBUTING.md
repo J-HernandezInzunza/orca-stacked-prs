@@ -82,6 +82,14 @@ npm run shots -- --stage-only     # restage the last panel shots, after editing 
 
 The script checks each image against the listing's limits and fails on one that's over.
 
+The tools-showcase site uses larger panels, which follow Orca's zoom. To make them:
+
+1. Zoom Orca to about 200% (Cmd+0, then Cmd and + eight times), on a tall screen if you have one.
+2. Minimize Orca's window.
+3. Run `npm run shots -- --site <dir>`. It writes `list`, `stack`, `repos`, `conflict` and `resolved`, each
+   as `-light.png` and `-dark.png`, and stops at the first one under 800 px wide.
+4. Restore Orca and press Cmd+0.
+
 ## Releasing
 
 1. Regenerate the images if the UI changed, and add a CHANGELOG entry.

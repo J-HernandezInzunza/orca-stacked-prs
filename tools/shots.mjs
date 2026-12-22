@@ -5,6 +5,7 @@
 //   npm run shots                       # Orca's window must be minimized (orca plugin shot needs it)
 //   npm run shots -- --chrome /path/to/chrome
 //   npm run shots -- --stage-only       # restage the last panel shots, e.g. after editing the copy
+//   npm run shots -- --site <dir>       # only the site's panels, at Orca's zoom, into <dir> (see below)
 //
 // 1. `orca plugin shot . --scenario <name> --theme <light|dark>` draws each panel as Orca does, into
 //    .orca/shots/listing/ (git ignores .orca/).
@@ -13,6 +14,11 @@
 //
 // Panel shots are at 1x (CSS pixels), so the staged images are 1600×1000 at 1x: upscaling to the
 // listing's 2560×1600 would only blur the panels.
+//
+// --site skips the listing images and writes high-resolution panels for the tools-showcase site, each as
+// <name>-light.png and <name>-dark.png. A shot's pixels follow Orca's zoom, so zoom Orca to about 200%
+// (Cmd+0, then Cmd and + eight times) and minimize it first. It stops at any shot under 800 px wide,
+// so a run without the zoom stops after one.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -205,18 +211,50 @@ function pngSize(path) {
 function shootPanels() {
   mkdirSync(PANELS, { recursive: true })
   for (const [scenario, theme] of PANEL_SHOTS) {
-    const out = join(PANELS, `${scenario}-${theme}.png`)
-    try {
-      execFileSync(
-        'orca',
-        // A scenario replay draws the panel at its own size (about 480 px wide), whatever --width says.
-        ['plugin', 'shot', '.', '--scenario', scenario, '--theme', theme, '--out', out],
-        { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'] }
-      )
-    } catch (error) {
-      throw new Error(`orca plugin shot failed on ${scenario} (${theme}). Is Orca's window minimized?\n${error.stderr ?? error.message}`)
-    }
+    // Without --width and --height, the shot's size follows Orca's window.
+    shoot(scenario, theme, join(PANELS, `${scenario}-${theme}.png`))
     console.log(`panel  ${scenario} (${theme})`)
+  }
+}
+
+/** One `orca plugin shot` of a scenario. --width and --height are CSS pixels; the image is that times Orca's zoom. */
+function shoot(scenario, theme, out, size = []) {
+  try {
+    execFileSync('orca', ['plugin', 'shot', '.', '--scenario', scenario, '--theme', theme, ...size, '--out', out], {
+      cwd: ROOT,
+      stdio: ['ignore', 'ignore', 'pipe']
+    })
+  } catch (error) {
+    throw new Error(`orca plugin shot failed on ${scenario} (${theme}). Is Orca's window minimized?\n${error.stderr ?? error.message}`)
+  }
+}
+
+/** The site's panels: its file name and the scenario drawn, each in both themes. */
+const SITE_PANELS = [
+  ['list', 'showcase-list'],
+  ['stack', 'showcase-stack'],
+  ['repos', 'showcase-repos'],
+  ['conflict', 'showcase-claude-working'],
+  ['resolved', 'showcase-claude-finished']
+]
+/** In CSS pixels: wide enough that no line in showcase-list is cut, tall enough for every panel whole. */
+const SITE_SIZE = { width: 480, height: 3000 }
+const SITE_MIN_WIDTH = 800
+
+function shootSite(dir) {
+  mkdirSync(dir, { recursive: true })
+  for (const [name, scenario] of SITE_PANELS) {
+    for (const theme of ['light', 'dark']) {
+      const out = join(dir, `${name}-${theme}.png`)
+      shoot(scenario, theme, out, ['--width', String(SITE_SIZE.width), '--height', String(SITE_SIZE.height)])
+      const { width, height } = pngSize(out)
+      if (width < SITE_MIN_WIDTH) {
+        throw new Error(
+          `${name}-${theme}.png came out ${width} px wide, under ${SITE_MIN_WIDTH}. Zoom Orca in to about 200% (Cmd+0, then Cmd and + eight times), minimize it, and run this again.`
+        )
+      }
+      console.log(`panel  ${name}-${theme}.png ${width}×${height}`)
+    }
   }
 }
 
@@ -241,6 +279,12 @@ function check(file) {
 }
 
 try {
+  if (process.argv.includes('--site')) {
+    const site = arg('--site')
+    if (!site || site.startsWith('--')) throw new Error('--site needs a directory: npm run shots -- --site <dir>')
+    shootSite(resolve(site))
+    process.exit(0)
+  }
   const chrome = findChrome()
   if (!process.argv.includes('--stage-only')) shootPanels()
   mkdirSync(OUT, { recursive: true })
