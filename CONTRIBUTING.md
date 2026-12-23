@@ -80,6 +80,9 @@ npm run shots                     # minimize Orca's window first; needs Chrome, 
 npm run shots -- --stage-only     # restage the last panel shots, after editing the copy in tools/shots.mjs
 ```
 
+The panels' width is fixed in the script, but the images follow Orca's zoom: set it one step in from 100%
+(Cmd+0, then Cmd and + once) before minimizing, so they match the ones already listed.
+
 The script checks each image against the listing's limits and fails on one that's over.
 
 The tools-showcase site uses larger panels, which follow Orca's zoom. To make them:

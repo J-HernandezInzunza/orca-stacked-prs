@@ -2724,7 +2724,7 @@ function ConnectForm({ actions }: { actions: Actions }) {
         onSubmit={() => actions.onSaveAtlassian?.()}
       />
       <Input
-        label="API token"
+        label="Bitbucket API token"
         type="password"
         value={form.token}
         disabled={form.connecting}
