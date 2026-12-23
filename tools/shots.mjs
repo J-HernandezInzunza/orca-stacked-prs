@@ -29,6 +29,12 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PANELS = join(ROOT, '.orca', 'shots', 'listing')
 const OUT = join(ROOT, 'assets')
 const STAGE = { width: 1600, height: 1000 }
+/**
+ * In CSS pixels. Fixed, since a shot's size otherwise follows Orca's window; tall enough for every panel whole.
+ * The image is this times Orca's zoom: 474 px wide at one step in (Cmd+0, then Cmd and + once), as the listing's are.
+ * Any narrower and showcase-list's "1 older stack" line is cut.
+ */
+const PANEL_SIZE = { width: 433, height: 3000 }
 
 const arg = (name) => {
   const at = process.argv.indexOf(name)
@@ -216,8 +222,7 @@ function pngSize(path) {
 function shootPanels() {
   mkdirSync(PANELS, { recursive: true })
   for (const [scenario, theme] of PANEL_SHOTS) {
-    // Without --width and --height, the shot's size follows Orca's window.
-    shoot(scenario, theme, join(PANELS, `${scenario}-${theme}.png`))
+    shoot(scenario, theme, join(PANELS, `${scenario}-${theme}.png`), ['--width', String(PANEL_SIZE.width), '--height', String(PANEL_SIZE.height)])
     console.log(`panel  ${scenario} (${theme})`)
   }
 }
