@@ -72,6 +72,8 @@ export function createLoader(deps: Deps) {
   let again = false
   /** Workspaces whose origin was fetched since the page opened: the first look at each fetches. */
   const fetched = new Set<string | null>()
+  /** Workspaces where an action is moving branches: read halfway, a stack would look broken. */
+  const held = new Set<string | null>()
 
   function change(changes: Partial<Loaded>): void {
     loaded = { ...loaded, ...changes }
@@ -119,12 +121,14 @@ export function createLoader(deps: Deps) {
     if (mine === latest && !loaded.problems.origin) await readGit(mine)
   }
 
-  /** `quiet` when nobody asked for it: the page doesn't say it's checking. */
-  async function check(parts: Part[], quiet = false): Promise<void> {
+  /** `quiet` when nobody asked for it: the page doesn't say it's checking. `gitIsIn` is called once git has answered. */
+  async function check(parts: Part[], quiet = false, gitIsIn = () => {}): Promise<void> {
+    if (held.has(loaded.workspace ?? null)) return change({})
     const mine = ++latest
     clearTimeout(next)
     change({ waitingFor: [], since: quiet ? null : Date.now() })
     if (parts.includes('git')) await readGit(mine)
+    gitIsIn()
     if (mine !== latest) return
     const stack = loaded.view
     if (stack?.kind === 'stack') {
@@ -173,6 +177,22 @@ export function createLoader(deps: Deps) {
       if (loaded.since !== null) return
       failures = 0
       void check(['git', 'prs', 'origin'])
+    },
+    /** Stops reading a workspace while an action runs there. What it returns reads it again, and resolves once git is in. */
+    hold(workspace: string | null): () => Promise<void> {
+      held.add(workspace)
+      if (workspace === loaded.workspace) {
+        latest++
+        clearTimeout(next)
+        // A fetch this cuts short is done again after.
+        if (loaded.waitingFor.includes('origin')) fetched.delete(workspace)
+        change({ waitingFor: [], since: null })
+      }
+      return () => {
+        held.delete(workspace)
+        if (workspace !== loaded.workspace) return Promise.resolve()
+        return new Promise((resolve) => void check(['git', 'prs'], false, resolve))
+      }
     },
     stop(): void {
       latest++

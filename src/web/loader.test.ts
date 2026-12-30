@@ -205,3 +205,31 @@ test("another stack in the same workspace doesn't keep the last one's PRs", asyn
   assert.equal(prs, null)
   loader.stop()
 })
+
+test('nothing is read while an action holds the workspace, and git is read after', async () => {
+  const { loader, calls } = start()
+  loader.focus('ws')
+  await settled()
+  calls.length = 0
+  const release = loader.hold('ws')
+  loader.focus('ws')
+  loader.refresh()
+  await settled()
+  assert.deepEqual(calls, [])
+  await release()
+  assert.equal(calls[0], 'git')
+  loader.stop()
+})
+
+test('an answer already on its way when an action starts is dropped', async () => {
+  const slow = later<PrsView>()
+  const { loader, now } = start({ readPrs: () => slow.promise })
+  loader.focus('ws')
+  await settled()
+  loader.hold('ws')
+  slow.resolve(prsOf('APP-51'))
+  await settled()
+  assert.equal(now().prs, null)
+  assert.deepEqual(now().waitingFor, [])
+  loader.stop()
+})

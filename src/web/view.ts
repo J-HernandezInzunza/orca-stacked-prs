@@ -1,15 +1,20 @@
 // Puts a page on screen by changing only what's different. Elements stay as long as their branch does, so focus, the scroll
 // position and open rows survive every read, and what does move slides there.
+import type { Button, StackAction } from './buttons'
+import type { Result, Step } from './result'
 import { WAITING, type Notice, type Page, type Pill, type Row, type Slot } from './page'
 
 export type Handlers = {
   refresh(): void
   openLink(url: string): void
+  act(action: StackAction): void
+  choose(step: Step): void
   /** A row was opened or closed. */
   toggled(open: string[]): void
 }
 
 const QUICK = 160
+const PUT_AWAY: Step = { does: 'dismiss' }
 /** How many rows stand in for a stack that hasn't been read. */
 const STAND_INS = 3
 
@@ -26,6 +31,8 @@ export function createView(handlers: Handlers) {
   const stack = find<HTMLOListElement>('#stack')
   const notice = find<HTMLElement>('#notice')
   const leaving = find<HTMLElement>('#leaving')
+  const actions = find<HTMLElement>('#actions')
+  const result = find<HTMLElement>('#result')
   const template = find<HTMLTemplateElement>('#row')
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -35,6 +42,7 @@ export function createView(handlers: Handlers) {
   const isCalm = () => isStill || reducedMotion.matches
   /** The stack on screen; another one takes over its rows in place, by position. */
   let shown: Slot<string> = WAITING
+  let shownResult: Result | null = null
   const rowsShown = () => Array.from(stack.children) as HTMLElement[]
 
   refresh.onclick = handlers.refresh
@@ -46,6 +54,19 @@ export function createView(handlers: Handlers) {
     event.preventDefault()
     if (link.href) handlers.openLink(link.href)
   }
+  actions.onclick = (event) => {
+    const button = (event.target as Element).closest('button')
+    if (button && button.ariaDisabled !== 'true') handlers.act(button.dataset.action as StackAction)
+  }
+  result.onclick = (event) => {
+    const button = (event.target as Element).closest('button')
+    if (!button) return
+    // The close button has no number.
+    handlers.choose(shownResult?.choices[Number(button.dataset.choice)] ?? PUT_AWAY)
+  }
+  addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && shownResult) handlers.choose(PUT_AWAY)
+  })
   stack.onclick = (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>('.open')
     const row = button?.closest<HTMLElement>('.row')
@@ -69,6 +90,8 @@ export function createView(handlers: Handlers) {
     drawTitle(page)
     fill(subtitle, page.subtitle)
     drawStatus(page)
+    drawActions(page.buttons)
+    drawResult(page.result)
     const isNotice = !Array.isArray(page.body) && page.body !== WAITING
     drawRows(isNotice ? [] : (page.body as Row[] | typeof WAITING), page.title !== shown)
     if (isNotice) drawNotice(page.body as Notice)
@@ -111,6 +134,42 @@ export function createView(handlers: Handlers) {
   refresh.addEventListener('animationiteration', () => {
     if (refresh.ariaBusy !== 'true') refresh.classList.remove('turning')
   })
+
+  function drawActions(buttons: Page['buttons']): void {
+    actions.classList.toggle('is-off', buttons === null)
+    for (const element of Array.from(actions.children) as HTMLElement[]) {
+      const button: Button | undefined = buttons === WAITING ? undefined : buttons?.find(({ action }) => action === element.dataset.action)
+      // Like Refresh, it's never truly disabled: the one that was pressed keeps the focus while it runs.
+      element.ariaDisabled = button && !button.blocked ? null : 'true'
+      element.classList.toggle('is-running', button?.isRunning ?? false)
+      element.title = button?.blocked ?? ''
+      if (button) find('span', element).textContent = button.text
+    }
+  }
+
+  function drawResult(next: Result | null): void {
+    if (next === shownResult) return
+    // One that's leaving keeps its words while it slides away.
+    const hadFocus = result.contains(document.activeElement)
+    shownResult = next
+    result.inert = next === null
+    if (next) {
+      setData(result, 'tone', next.tone)
+      find('h2', result).textContent = next.title
+      find('.lines', result).replaceChildren(...next.lines.map((line) => make('p', line)))
+      find('.choices', result).replaceChildren(
+        ...next.choices.map((choice, i) => {
+          const button = make('button', choice.label)
+          button.dataset.choice = String(i)
+          button.classList.toggle('is-risky', choice.isRisky ?? false)
+          return button
+        })
+      )
+      if (hadFocus) find<HTMLElement>('button', result).focus()
+    } else if (hadFocus) refresh.focus()
+    // Room to scroll the last branches out from under it.
+    document.body.style.paddingBottom = next ? `${result.offsetHeight + 24}px` : ''
+  }
 
   function drawNotice({ title: heading, text, canRetry }: Notice): void {
     fill(find('h2', notice), heading)
@@ -266,6 +325,12 @@ export function createView(handlers: Handlers) {
       isStill = false
     }
   }
+}
+
+function make<K extends keyof HTMLElementTagNameMap>(name: K, text: string): HTMLElementTagNameMap[K] {
+  const made = document.createElement(name)
+  made.textContent = text
+  return made
 }
 
 function setData(element: HTMLElement, name: string, value: string): void {

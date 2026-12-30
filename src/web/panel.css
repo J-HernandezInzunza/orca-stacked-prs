@@ -17,7 +17,7 @@
 .dark { color-scheme: dark; }
 
 * { box-sizing: border-box; margin: 0; }
-html { scroll-padding-top: 100px; }
+html { scroll-padding-top: 172px; }
 body { max-width: 760px; padding: 0 12px 12px; background: var(--page); color: var(--orca-foreground, CanvasText); font: 13px/1.5 var(--orca-font-sans, system-ui, sans-serif); }
 button, a { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--orca-ring, Highlight); outline-offset: 1px; }
@@ -52,6 +52,36 @@ h1 a { text-decoration: underline; text-decoration-color: var(--line); text-unde
 .fold > * { min-height: 0; overflow: hidden; }
 .fold.is-open { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows var(--quick) ease-out; }
 #reason:not(.is-open) p, .more:not(.is-open) dl { padding-block: 0; }
+
+#actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding-bottom: 6px; }
+#actions.is-off { visibility: hidden; }
+/* The icon stays at the edge and the words in the middle, so neither moves when the words change. */
+#actions button { position: relative; min-width: 0; height: 28px; padding: 0 28px; border: 1px solid var(--line); border-radius: 7px; background: var(--page); font-weight: 500; cursor: pointer; transition: color var(--quick), background var(--quick); }
+#actions button:first-child { grid-column: 1 / -1; }
+#actions button:hover:not([aria-disabled="true"]) { background: var(--orca-accent, light-dark(#eee, #333)); }
+#actions [aria-disabled="true"]:not(.is-running) { color: color-mix(in srgb, var(--orca-foreground, CanvasText) 45%, transparent); }
+#actions [aria-disabled="true"] { cursor: default; }
+#actions span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#actions svg { position: absolute; top: 6px; left: 9px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* The icon's place holds a ring while it runs. */
+#actions .is-running path { display: none; }
+#actions .is-running svg { border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: turn 0.8s linear infinite; }
+
+#result { position: fixed; z-index: 2; right: 12px; bottom: 12px; left: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; max-width: 736px; max-height: 60vh; padding: 8px 8px 12px 14px; overflow-y: auto; border: 1px solid color-mix(in srgb, var(--tone) 55%, var(--line)); border-radius: 10px; background: var(--orca-popover, var(--page)); box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); transition: translate 200ms ease-out, opacity 200ms ease-out; }
+#result { --tone: var(--neutral); }
+#result[data-tone="success"] { --tone: var(--success); }
+#result[data-tone="accent"] { --tone: var(--accent); }
+#result[data-tone="warning"] { --tone: var(--warning); }
+#result[data-tone="danger"] { --tone: var(--danger); }
+#result[inert] { translate: 0 calc(100% + 24px); opacity: 0; }
+#result h2 { align-self: center; color: var(--tone); font-size: 13px; }
+#result .lines, #result .choices { grid-column: 1 / -1; }
+#result .lines p { overflow-wrap: anywhere; }
+#result .choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+#result .choices:empty { display: none; }
+#result .choices button { min-height: 28px; padding: 3px 12px; border: 1px solid var(--line); border-radius: 7px; background: none; font-weight: 500; cursor: pointer; }
+#result .choices button:first-child { border-color: transparent; background: var(--orca-primary, CanvasText); color: var(--orca-primary-foreground, Canvas); }
+#result .choices button.is-risky { border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: none; color: var(--danger); }
 
 /* The stack is one line with a stop per branch. */
 main { margin-top: 6px; }
@@ -126,6 +156,8 @@ main { margin-top: 6px; }
 
 /* A narrow sidebar puts the pills under the branch, side by side. Their line is kept too. */
 @media (max-width: 299px) {
+  #actions button { padding: 0 2px; font-size: 12px; }
+  #actions svg { display: none; }
   .card { grid-template-columns: minmax(0, 1fr); }
   .open { padding-bottom: 2px; }
   .links { grid-template: var(--row-line) / 1fr 1fr; padding: 2px 10px 6px; }

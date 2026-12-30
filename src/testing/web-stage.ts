@@ -1,11 +1,12 @@
 // Stands in for Orca when the web panel runs in a plain browser (`npm run web`, and its checks): it answers from the
 // showcase's invented machine, as late or as badly as it's told. The address says how it starts, like
 // ?stack=APP-51&theme=dark&wait=60,700,900, and `stage` in the page's console changes it from there.
+import type { ProgressEvent } from '../restack'
 import { showcase } from './showcase'
 
-type Request = 'stack.get' | 'prs.get' | 'stack.fetch'
+type Request = 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
 /** What happened to the stack since: it's done to the answers, so git and the PRs agree. */
-type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out'
+type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'pushed' | 'shared'
 
 /** Orca's own neutral colors. */
 const THEMES = {
@@ -20,10 +21,12 @@ const stage = {
   /** The focused workspace's stack; null when it isn't on one. */
   stack: address.get('stack') === 'none' ? null : (address.get('stack') ?? 'APP-51'),
   /** How long each answer takes, in ms. */
-  wait: { 'stack.get': git, 'prs.get': prs, 'stack.fetch': origin } as Record<Request, number>,
+  wait: { 'stack.get': git, 'prs.get': prs, 'stack.fetch': origin, 'stack.restack': 700, 'stack.update': 900, 'stack.push': 700, 'stack.fix': 500 } as Record<Request, number>,
   /** The requests that fail, with what they say. */
   fail: Object.fromEntries((address.get('fail') ?? '').split(',').map((name) => [name, 'no network'])) as Partial<Record<Request, string>>,
   twists: new Set((address.get('twists') ?? '').split(',').filter(Boolean) as Twist[]),
+  /** What the next action answers, instead of that it went well. */
+  answer: null as unknown,
   /** Links the page asked Orca to open. */
   opened: [] as string[],
 
@@ -54,20 +57,48 @@ const orca = {
   },
   plugin: {
     async request(name: Request, input: unknown) {
+      const problem = stage.fail[name]
+      if (name in ACTIONS && !problem) return act(name as keyof typeof ACTIONS)
       const answer = showcase(stage.stack).requests![name] as unknown
       const result = twisted(name, typeof answer === 'function' ? answer(asked(input)) : answer)
-      const problem = stage.fail[name]
       await new Promise((resolve) => setTimeout(resolve, stage.wait[name]))
       if (problem) throw new Error(problem)
       return result
+    },
+    on(event: string, listener: (payload: unknown) => void) {
+      orca.on(event, listener)
     }
   },
+  storage: { get: async () => undefined },
   shell: {
     async openExternal(url: string) {
       stage.opened.push(url)
       return { opened: true }
     }
   }
+}
+
+/** What each action does to the stack when it goes well, and the steps it reports on its way. */
+const ACTIONS = {
+  'stack.restack': { phases: ['rebasing', 'rebased'], twist: 'restacked', result: { kind: 'done', moved: ['APP-51_3'] } },
+  'stack.update': { phases: ['rebasing', 'rebased'], twist: 'restacked', result: { kind: 'done', moved: ['APP-51_1', 'APP-51_2', 'APP-51_3'] } },
+  'stack.push': { phases: ['pushing', 'pushed'], twist: 'pushed', result: { pushed: ['APP-51_3'], failed: [] } },
+  'stack.fix': { phases: [], twist: null, result: { ok: true, detail: 'APP-51_3 is now as it is on origin.' } }
+} as const
+
+async function act(name: keyof typeof ACTIONS): Promise<unknown> {
+  const { phases, twist, result } = ACTIONS[name]
+  const { answer } = stage
+  stage.answer = null
+  const step = (phase: ProgressEvent['phase']) => tell('stack.progress', { branch: 'APP-51_3', phase, from: '1f3a9c2', to: '8d07b4e' })
+  const half = new Promise((resolve) => setTimeout(resolve, stage.wait[name] / 2))
+  if (phases[0]) step(phases[0])
+  await half
+  if (answer) return answer
+  if (phases[1]) step(phases[1])
+  if (twist) stage.twists.add(twist)
+  await new Promise((resolve) => setTimeout(resolve, stage.wait[name] / 2))
+  return result
 }
 
 const LONG = 'APP-51-move-checkout-to-the-new-tax-service'
@@ -79,6 +110,9 @@ function twisted(name: Request, answer: any): unknown {
   const { twists } = stage
   if (name === 'stack.get' && answer.kind === 'stack') {
     answer.ticketUrl = `https://acme.atlassian.net/browse/${answer.key}`
+    const top = answer.entries.at(-1)
+    if (twists.has('restacked')) Object.assign(top, { behind: 0, needsPush: !twists.has('pushed') })
+    if (twists.has('shared')) answer.authors = { mine: 4, others: [{ name: 'Dana Reyes', commits: 2 }] }
     if (twists.has('fourteen-branches')) {
       const [bottom, next] = answer.entries
       const more = Array.from({ length: 13 }, (_, i) => ({ ...next, position: i + 2, branch: `${answer.key}_${i + 2}`, parent: `${answer.key}_${i + 1}` }))

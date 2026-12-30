@@ -1,0 +1,119 @@
+import { assert, test } from 'orca/testing'
+import type { PushResult, RestackResult } from '../restack'
+import { showcase } from '../testing/showcase'
+import type { Stack } from './loader'
+import { createRunner, pace, type RunnerDeps } from './runner'
+
+const stack = (showcase('APP-51').requests as unknown as { 'stack.get'(input: null): Stack })['stack.get'](null)
+const clean: PushResult = { pushed: ['APP-51_3'], failed: [] }
+const stacked: RestackResult = { kind: 'done', moved: ['APP-51_3'] }
+const settled = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** A runner whose worker does as the test says, with a log of what it was asked and when reading stopped and went on. */
+function start(changes: Partial<RunnerDeps> = {}) {
+  Object.assign(pace, { leastMs: 0, briefMs: 20 })
+  const log: string[] = []
+  const runner = createRunner({
+    restack: async () => (log.push('restack'), stacked),
+    update: async () => (log.push('update'), stacked),
+    push: async ({ anyway, overwrite }) => (log.push(`push${anyway ? ' anyway' : ''}${overwrite ? ' overwrite' : ''}`), clean),
+    fix: async ({ branch, fix }) => (log.push(`${fix} ${branch}`), { ok: true, detail: '' }),
+    showTerminal: async (id) => log.push(`show ${id}`),
+    othersOn: async () => null,
+    hold: () => (log.push('hold'), async () => void log.push('read')),
+    show: () => {},
+    ...changes
+  })
+  return { runner, log, now: () => runner.activityIn('ws') }
+}
+
+test('the stack is not read while an action runs, and is read before its result shows', async () => {
+  const { runner, log, now } = start()
+  const done = runner.start('ws', stack, { does: 'restack' })
+  assert.equal(now().running, 'restack')
+  await done
+  assert.deepEqual(log, ['hold', 'restack', 'read'])
+  assert.equal(now().running, null)
+  assert.equal(now().result?.title, 'Restacked')
+  assert.deepEqual(now().result?.choices.map((choice) => choice.does), ['push'])
+})
+
+test('a second action waits its turn: pressing it does nothing', async () => {
+  const { runner, log } = start()
+  await Promise.all([runner.start('ws', stack, { does: 'restack' }), runner.start('ws', stack, { does: 'push' })])
+  assert.ok(!log.includes('push'))
+})
+
+test('its steps show on its own branches only', async () => {
+  const { runner, now } = start()
+  const done = runner.start('ws', stack, { does: 'restack' })
+  runner.onProgress({ branch: 'APP-51_3', phase: 'rebasing' })
+  runner.onProgress({ branch: 'APP-42_3', phase: 'rebasing' })
+  assert.deepEqual(Object.keys(now().progress), ['APP-51_3'])
+  await done
+  assert.deepEqual(now().progress, {})
+})
+
+test('one that ends after a workspace switch keeps its result for when you are back', async () => {
+  const { runner, now } = start()
+  await Promise.all([runner.start('ws', stack, { does: 'restack' }), runner.start('other', { ...stack, key: 'APP-42' }, { does: 'push' })])
+  assert.equal(now().result?.title, 'Restacked')
+  assert.equal(runner.activityIn('other').result, null)
+})
+
+test('a push that went through says nothing', async () => {
+  const { runner, now } = start()
+  await runner.push('ws', stack)
+  assert.equal(now().result, null)
+})
+
+test("a push to someone else's branches asks first", async () => {
+  const { runner, log, now } = start({ othersOn: async () => ({ mine: 0, others: [{ name: 'Dana Reyes', commits: 2 }] }) })
+  await runner.push('ws', stack)
+  assert.equal(log.length, 0)
+  assert.equal(now().result?.title, "Push to someone else's branches?")
+  await runner.start('ws', stack, { does: 'push' })
+  assert.ok(log.includes('push'))
+})
+
+test("commits only origin has are never overwritten without a choice that says so", async () => {
+  const held = [{ branch: 'APP-51_3', commits: ['1f3a9c2 Fix rounding'], canTake: true }]
+  const { runner, log, now } = start({ push: async (how) => (log.push(how.overwrite ? 'overwrite' : 'push'), how.overwrite ? clean : { pushed: [], failed: [], held }) })
+  await runner.push('ws', stack)
+  assert.deepEqual(log.filter((line) => line.includes('p')), ['push'])
+  const [take, overwrite] = now().result!.choices
+  assert.deepEqual([take.label, overwrite.label, overwrite.isRisky], ["Take origin's APP-51_3", 'Overwrite origin', true])
+  await runner.start('ws', stack, overwrite)
+  assert.ok(log.includes('overwrite'))
+})
+
+test('a moved base offers Update first, then Push anyway', async () => {
+  const staleBase = { branch: 'APP-51_1', defaultBranch: 'develop', behind: 1 }
+  const { runner, now } = start({ push: async () => ({ pushed: [], failed: [], staleBase }) })
+  await runner.push('ws', stack)
+  assert.equal(now().result?.title, 'develop moved: nothing pushed')
+  assert.deepEqual(now().result?.choices.map((choice) => choice.does), ['update', 'push-anyway'])
+})
+
+test('a conflict says nothing changed', async () => {
+  const conflict: RestackResult = { kind: 'conflict', detail: '', redo: { branches: [], steps: [], current: '' }, claude: 'missing' }
+  const { runner, now } = start({ restack: async () => conflict })
+  await runner.start('ws', stack, { does: 'restack' })
+  assert.equal(now().result?.tone, 'danger')
+  assert.equal(now().result?.lines[0], 'The rebase was undone, so nothing changed.')
+})
+
+test('an action the worker never answers frees the buttons and says why', async () => {
+  const { runner, now } = start({ push: async () => Promise.reject(new Error('timed out')) })
+  await runner.push('ws', stack)
+  assert.equal(now().running, null)
+  assert.deepEqual([now().result?.title, now().result?.lines], ['Push failed', ['timed out']])
+})
+
+test('"nothing to do" goes away by itself', async () => {
+  const { runner, now } = start({ restack: async () => ({ kind: 'done', moved: [] }) })
+  await runner.start('ws', stack, { does: 'restack' })
+  assert.equal(now().result?.title, 'Already stacked')
+  await settled(40)
+  assert.equal(now().result, null)
+})

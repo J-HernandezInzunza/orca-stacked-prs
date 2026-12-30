@@ -14,7 +14,7 @@ const SLOW = 'wait=1200,2500,2500'
 
 /** Runs in the page: Chrome's own layout-shift score, and every part that isn't where it was a frame ago. */
 function watch() {
-  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .row, .name, .number, .state, .detail, .pr, .ci'
+  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, #actions button, .row, .name, .number, .state, .detail, .pr, .ci'
   const places = new WeakMap()
   const watched = { shift: 0, moved: {}, biggestStep: 0, animations: 0 }
   window.watched = watched
@@ -53,13 +53,15 @@ function player(tab, url, width) {
     /** Until the page has nothing on its way, and what moved has stopped. */
     async settle() {
       await sleep(100)
-      await until(() => js('document.querySelector("#refresh").ariaBusy === "false"'), 'the check to end')
+      await until(() => js('document.querySelector("#refresh").ariaBusy === "false" && !document.querySelector(".is-running")'), 'the check to end')
       await sleep(350)
     },
     async refresh(change = '') {
       await js(`${change}; document.querySelector('#refresh').click()`)
       await player.settle()
     },
+    /** Presses one of the stack's buttons, from the keyboard's focus. */
+    press: (action) => js(`{ const button = document.querySelector('[data-action="${action}"]'); button.focus(); button.click() }`),
     /** From here on only: what came before was someone else's case. */
     restart: () => js('Object.assign(watched, { shift: 0, moved: {}, biggestStep: 0, animations: 0 })'),
     async expect(code, what) {
@@ -70,6 +72,11 @@ function player(tab, url, width) {
 }
 
 const STACK = 'stack=APP-51'
+/** Runs in the page: the buttons show their whole text, and they and the result are inside the panel. */
+const FITS = `[...document.querySelectorAll('#actions button, #result')].every((part) => {
+  const { left, right, bottom } = part.getBoundingClientRect()
+  return left >= 0 && right <= innerWidth && bottom <= innerHeight && part.scrollWidth <= part.clientWidth
+}) && [...document.querySelectorAll('#actions span')].every((text) => text.scrollWidth <= text.clientWidth)`
 const CASES = {
   'First open': async (p) => {
     await p.open(STACK)
@@ -146,6 +153,58 @@ const CASES = {
     await p.expect(`scrollY === 300 && document.querySelectorAll('.open')[7].ariaExpanded === 'true'`, 'the same place when reopened')
     await p.settle()
   },
+  'Restack, then Push': async (p) => {
+    await p.open(STACK)
+    await p.settle()
+    await p.press('restack')
+    await sleep(200)
+    await p.expect(`document.querySelector('.state').textContent === 'rebasing…'`, 'the branch to say it is rebasing')
+    await p.expect(`document.querySelectorAll('#actions [aria-disabled]').length === 3`, 'the buttons to wait')
+    await p.settle()
+    await p.expect(`document.querySelector('#result h2').textContent === 'Restacked' && !document.querySelector('#result').inert`, 'the result')
+    await p.expect(`document.activeElement.dataset.action === 'restack'`, 'the focus to stay')
+    await p.expect(FITS, 'the buttons and the result to fit')
+    await p.press('push')
+    await p.settle()
+    await p.expect(`document.querySelector('#result').inert && document.querySelector('.state').textContent === 'in sync'`, 'a push that says no more')
+  },
+  'Restack hits a conflict, and Push fails': async (p) => {
+    await p.open(STACK)
+    await p.settle()
+    await p.js(`stage.answer = { kind: 'conflict', detail: '', redo: { branches: [], steps: [], current: '' }, claude: 'missing' }`)
+    await p.press('restack')
+    await p.settle()
+    await p.expect(`document.querySelector('#result').dataset.tone === 'danger'`, 'the conflict')
+    await p.js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await sleep(300)
+    await p.refresh(`stage.twists.add('restacked'); stage.fail['stack.push'] = 'could not read from remote'`)
+    await p.press('push')
+    await p.settle()
+    await p.expect(`document.querySelector('#result .lines').textContent === 'could not read from remote'`, 'why it failed')
+  },
+  "Push finds commits only origin has": async (p) => {
+    await p.open(`${STACK}&twists=restacked`)
+    await p.settle()
+    await p.js(`stage.answer = { pushed: [], failed: [], held: [{ branch: 'APP-51_3', commits: ['1f3a9c2 Fix rounding'], canTake: true }] }`)
+    await p.press('push')
+    await p.settle()
+    await p.js(`document.querySelector('#result .choices button').focus(); document.querySelector('#result .choices .is-risky').click()`)
+    await p.settle()
+    await p.expect(`document.querySelector('.state').textContent === 'in sync'`, 'the push')
+    await p.expect(`document.activeElement.id === 'refresh'`, 'the focus to land somewhere')
+  },
+  'Another workspace while Restack runs': async (p) => {
+    await p.open(STACK)
+    await p.settle()
+    await p.press('restack')
+    await sleep(150)
+    await p.js(`stage.focus('APP-42')`)
+    await p.settle()
+    await p.expect(`document.querySelector('#result').inert`, 'nothing about the other stack')
+    await p.js(`stage.focus('APP-51')`)
+    await p.settle()
+    await p.expect(`document.querySelector('#result h2').textContent === 'Restacked'`, 'the result where it was started')
+  },
   'The theme changes': async (p) => {
     await p.open(STACK)
     await p.settle()
@@ -179,6 +238,8 @@ const SHOTS = {
   'git-only': ['wait=60,60000,60000', () => sleep(1000)],
   stack: ['', (p) => p.settle()],
   'row-open': ['', (p) => p.settle().then(() => p.js(`document.querySelectorAll('.open')[1].click()`)).then(() => sleep(400))],
+  running: ['wait=60,300,300', (p) => p.settle().then(() => p.js(`stage.wait['stack.restack'] = 60000`)).then(() => p.press('restack')).then(() => sleep(500))],
+  held: ['twists=restacked', (p) => p.settle().then(() => p.js(`stage.answer = { pushed: [], failed: [], held: [{ branch: 'APP-51_3', commits: ['1f3a9c2 Fix rounding'], canTake: true }] }`)).then(() => p.press('push')).then(() => p.settle())],
   'prs-failed': ['', (p) => p.settle().then(() => p.refresh(`stage.fail['prs.get'] = 'no network'`))],
   'all-failed': ['fail=stack.get', (p) => p.settle()],
   'long-names': ['twists=long-names', (p) => p.settle()],
@@ -189,7 +250,7 @@ async function takeShots(tab, p, width, dir) {
   mkdirSync(dir, { recursive: true })
   for (const theme of ['light', 'dark']) {
     for (const [name, [query, prepare]] of Object.entries(SHOTS)) {
-      await p.open(`${query.includes('stack=') ? '' : `${STACK}&`}${query}&theme=${theme}`, { height: 380 })
+      await p.open(`${query.includes('stack=') ? '' : `${STACK}&`}${query}&theme=${theme}`, { height: 480 })
       await prepare(p)
       const { data } = await tab.send('Page.captureScreenshot', { format: 'png' })
       writeFileSync(join(dir, `${name}-${width}-${theme}.png`), Buffer.from(data, 'base64'))

@@ -1,0 +1,92 @@
+// What an action left to say, and the ways to go on from there. No DOM. A push that went through says nothing: the branches
+// already do.
+import type { FixResult, PushResult, RestackResult } from '../restack'
+import type { StackAuthors } from '../protocol'
+import type { Tone } from './page'
+
+/** Something the person can do with a stack. `take-origin` takes origin's copy of a branch. */
+export type Step =
+  | { does: 'restack' | 'update' | 'push' | 'push-anyway' | 'push-overwrite' | 'dismiss' }
+  | { does: 'take-origin'; branch: string }
+  | { does: 'show-terminal'; terminalId: string }
+/** A step offered as a button in a result. */
+export type Choice = Step & { label: string; isRisky?: boolean }
+
+export type Result = {
+  tone: Tone
+  title: string
+  lines: string[]
+  /** The first is the one to take. */
+  choices: Choice[]
+  /** It only said nothing had to be done, so it goes away by itself. */
+  isBrief?: boolean
+}
+
+export function restackResult(action: 'restack' | 'update', result: RestackResult, base: string): Result {
+  const isUpdate = action === 'update'
+  if (result.kind === 'refused') return { tone: 'warning', title: isUpdate ? "Can't update" : "Can't restack", lines: [result.detail], choices: [] }
+  if (result.kind === 'conflict') return conflict(result)
+  const dropped = result.dropped?.length ? [`Dropped, already in ${base}: ${result.dropped.join(', ')}.`] : []
+  if (!result.moved.length) {
+    const title = isUpdate ? `Already on the latest ${base}` : 'Already stacked'
+    const lines = isUpdate ? ['Nothing to move.', ...dropped] : ['Every branch sits on the one below.']
+    return { tone: 'neutral', title, lines, choices: [], isBrief: !dropped.length }
+  }
+  return {
+    tone: 'success',
+    title: isUpdate ? `Updated from ${base}` : 'Restacked',
+    lines: [`Moved ${result.moved.join(', ')}.`, ...dropped, 'Push to update the PRs.'],
+    choices: [{ does: 'push', label: 'Push' }]
+  }
+}
+
+function conflict({ agent, agentError, claude }: Extract<RestackResult, { kind: 'conflict' }>): Result {
+  if (agent) {
+    const choices: Choice[] = [{ does: 'show-terminal', terminalId: agent.terminalId, label: 'Show Claude Code' }]
+    return { tone: 'accent', title: 'Claude Code is resolving a conflict', lines: [`It's on ${agent.branches.join(', ')}. Refresh when it's done.`], choices }
+  }
+  const lines = ['The rebase was undone, so nothing changed.']
+  if (agentError) lines.push(`Couldn't start Claude Code: ${agentError}`)
+  if (claude === 'missing') lines.push('With Claude Code installed, it can resolve conflicts like this one.')
+  return { tone: 'danger', title: 'Two branches change the same lines', lines, choices: [] }
+}
+
+export function pushResult({ pushed, failed, staleBase, held, notOnParent, mergedInto }: PushResult): Result | null {
+  const warn = (title: string, lines: string[], choices: Choice[] = []): Result => ({ tone: 'warning', title: `${title}: nothing pushed`, lines, choices })
+  if (notOnParent) return warn('Not restacked', [`${notOnParent.join(', ')} isn't on its parent yet.`], [{ does: 'restack', label: 'Restack' }])
+  if (mergedInto) return warn('Merged into a parent', [`${mergedInto.map((m) => `${m.branch} was merged into ${m.into}`).join('; ')}. Keep the merge or undo it first.`])
+  if (held) {
+    const takes = held.filter((h) => h.canTake).map((h): Choice => ({ does: 'take-origin', branch: h.branch, label: `Take origin's ${h.branch}` }))
+    const lines = held.map((h) => `${h.branch}: ${h.commits.join(', ')}`)
+    return warn("Origin has commits you don't", [...lines, 'Overwriting origin drops them there.'], [...takes, { does: 'push-overwrite', label: 'Overwrite origin', isRisky: true }])
+  }
+  if (staleBase) {
+    const { branch, behind, defaultBranch: base } = staleBase
+    const line = `${branch} is ${behind} ${behind === 1 ? 'commit' : 'commits'} behind ${base}. Update first, or every branch gets pushed again after it.`
+    return warn(`${base} moved`, [line], [{ does: 'update', label: `Update from ${base}` }, { does: 'push-anyway', label: 'Push anyway' }])
+  }
+  if (!failed.length) return null
+  const lines = failed.map((f) => `${f.branch}: ${f.message}`)
+  if (pushed.length) lines.push(`Pushed: ${pushed.join(', ')}.`)
+  return { tone: 'danger', title: 'Push failed', lines, choices: [] }
+}
+
+export function takeOriginResult(result: FixResult): Result {
+  if (!result.ok) return { tone: 'danger', title: "Couldn't take origin's", lines: [result.message], choices: [] }
+  return { tone: 'success', title: "Took origin's", lines: [result.detail], choices: [] }
+}
+
+/** Asked before a push that rewrites branches someone else has commits on. */
+export function askBeforePush(key: string, authors: StackAuthors): Result {
+  const names = authors.others.map((other) => other.name).join(', ')
+  const whose = authors.mine ? `${names} also has commits on ${key}.` : `${key} is by ${names}.`
+  return {
+    tone: 'warning',
+    title: "Push to someone else's branches?",
+    lines: [whose, 'Push rewrites the branches on origin, and the open PRs with them.'],
+    choices: [
+      { does: 'push', label: 'Push' },
+      { does: 'dismiss', label: 'Cancel' }
+    ]
+  }
+}

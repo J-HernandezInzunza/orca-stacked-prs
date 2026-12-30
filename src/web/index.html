@@ -25,6 +25,11 @@
         <button id="why" type="button" aria-expanded="false" aria-controls="reason">Why?</button>
       </div>
       <div id="reason" class="fold"><p></p></div>
+      <div id="actions" role="group" aria-label="Stack actions">
+        <button type="button" data-action="update"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 20h16" /></svg><span>Update</span></button>
+        <button type="button" data-action="restack"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5zM3 13l9 5 9-5" /></svg><span>Restack</span></button>
+        <button type="button" data-action="push"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 20h16" /></svg><span>Push</span></button>
+      </div>
     </div>
 
     <main>
@@ -36,6 +41,16 @@
         <button id="retry" type="button">Try again</button>
       </section>
     </main>
+
+    <!-- What an action left to say. It slides over the page's end, so nothing makes way for it. -->
+    <section id="result" aria-live="polite" inert>
+      <h2></h2>
+      <button id="put-away" class="icon-button" type="button" aria-label="Close" title="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+      </button>
+      <div class="lines"></div>
+      <div class="choices"></div>
+    </section>
 
     <template id="row">
       <li class="row">
