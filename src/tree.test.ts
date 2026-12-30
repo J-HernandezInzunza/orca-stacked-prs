@@ -188,6 +188,11 @@ test('a branch already in develop is green "in develop" instead of "in sync"', (
   assert.deepEqual(badges(row(rows, 'PROJ-1_1')), ['success:in develop'])
 })
 
+test("a merged branch's badge names the repo's own default branch", () => {
+  const onMain = { ...stack([entry(1, { parent: 'main', inDefault: true, ahead: 0 }), entry(2)]), defaultBranch: 'main' }
+  assert.deepEqual(badges(row(buildRows(onMain, null, {}), 'PROJ-1_1')), ['success:in main'])
+})
+
 test('a merged branch deleted from origin is just "in develop", not "not pushed"', () => {
   const rows = buildRows(stack([entry(1, { inDefault: true, ahead: 0, onOrigin: false, needsPush: true }), entry(2)]), null, {})
   assert.deepEqual(badges(row(rows, 'PROJ-1_1')), ['success:in develop'])
