@@ -2,7 +2,7 @@
 // declined, in every repo that has the key. Gathering reads git; planning is pure, so the rules live in
 // one tested function. Nothing here changes anything.
 import type { HostName, PrInfo } from './pr-host'
-import { parseStackBranch, real, type Git } from './stack'
+import { parseStackBranch, real, resolveBase, type Git } from './stack'
 
 /** One `<key>_<n>` branch in one repo, as git has it. */
 export type BranchFacts = {
@@ -38,7 +38,7 @@ export type RepoFacts = {
   path: string
   /** The repo's main folder: workspaces there are skipped, not completed. */
   mainPath: string
-  /** origin's develop, main or master: where a released checkout goes; null when origin has none. */
+  /** The repo's base (`resolveBase`): where a released checkout goes; null when none was found on origin. */
   defaultBranch: string | null
   /** The key's PRs by source branch, or null when they couldn't be read. */
   prs: Record<string, PrInfo> | null
@@ -54,7 +54,7 @@ export type HoldReason =
   | 'uncommitted'
   /** A worktree Orca doesn't list: not the plugin's to move. */
   | 'outside-orca'
-  /** origin has no develop, main or master to move it to. */
+  /** No base branch was found on origin to move it to. */
   | 'no-default'
 
 /** Why a copy of a branch stays. */
@@ -240,13 +240,7 @@ export async function gatherRepo(
   }
 
   const { mainPath, byBranch } = await worktrees(run)
-  let defaultBranch: string | null = null
-  for (const candidate of ['develop', 'main', 'master']) {
-    if ((await run('show-ref', '--verify', '--quiet', `refs/remotes/origin/${candidate}`)).code === 0) {
-      defaultBranch = candidate
-      break
-    }
-  }
+  const defaultBranch = await resolveBase(git, path)
   // Uncommitted changes, or a folder git can't read (deleted, still listed): either way, don't move it.
   const dirty = async (at: string) => {
     const status = await git(at, ['status', '--porcelain'])

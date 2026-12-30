@@ -29,7 +29,8 @@ import {
   type RebaseStep,
   type RestackResult
 } from './restack'
-import { DEFAULT_BRANCH_CANDIDATES, discoverStack, parseStackBranch, real, runGit } from './stack'
+import { SET_BASE } from './names'
+import { discoverStack, parseStackBranch, real, resolveBase, runGit } from './stack'
 import { countAuthors, mergeAuthors, type StackRef } from './authors'
 import { ownership, type Claims } from './stack-list'
 
@@ -64,7 +65,7 @@ async function focusedStack(orca: OrcaWorkerApi): Promise<StackView> {
   if (stack.kind !== 'stack') return stack
   const home = await stackHome(orca, stack.key)
   const where = 'refused' in home ? { repo: basename(folder.path), repos: [basename(folder.path)] } : { repo: home.repo, repos: home.repos }
-  return { ...stack, ...where, ticketUrl: await stackTicket(orca, stack.key), authors: await stackAuthors(orca, stack.key, folder.path) }
+  return { ...stack, ...where, ticketUrl: await stackTicket(orca, stack.key), authors: (await stackAuthors(orca, stack.key, folder.path)).authors }
 }
 
 /**
@@ -82,7 +83,7 @@ async function keyedStack(orca: OrcaWorkerApi, key: string, repo?: string): Prom
     repo: home.repo,
     repos: home.repos,
     ticketUrl: await stackTicket(orca, key),
-    authors: await stackAuthors(orca, key, home.path)
+    authors: (await stackAuthors(orca, key, home.path)).authors
   }
 }
 
@@ -201,10 +202,10 @@ type ScannedRef = StackRef & { branch: string; position: number; remote: boolean
  */
 async function scanRefs(path: string, patterns: string[]): Promise<{ refs: ScannedRef[]; defaultRef: string | null; defaultTip: string }> {
   const format = '--format=%(committerdate:unix)%09%(objectname)%09%(refname)%09%(authoremail:trim)%09%(authorname)'
-  const defaults = DEFAULT_BRANCH_CANDIDATES.map((b) => `refs/remotes/origin/${b}`)
-  const listed = await runGit(path, ['for-each-ref', format, ...patterns, ...defaults])
+  const base = await resolveBase(runGit, path)
+  const defaultRef = base && `refs/remotes/origin/${base}`
+  const listed = await runGit(path, ['for-each-ref', format, ...patterns, ...(defaultRef ? [defaultRef] : [])])
   const lines = listed.code === 0 ? listed.stdout.split('\n').map((line) => line.split('\t')) : []
-  const defaultLine = defaults.map((ref) => lines.find((l) => l[2] === ref)).find(Boolean)
   const refs: ScannedRef[] = []
   for (const [date, tip = '', ref = '', email = '', name = ''] of lines) {
     const branch = ref.replace(/^refs\/(heads|remotes\/origin)\//, '')
@@ -213,7 +214,7 @@ async function scanRefs(path: string, patterns: string[]): Promise<{ refs: Scann
     const remote = ref.startsWith('refs/remotes/origin/')
     refs.push({ key: parsed.key, ref, tip, email, name, branch, position: parsed.position, remote, committedAt: Number(date) * 1000 })
   }
-  return { refs, defaultRef: defaultLine?.[2] ?? null, defaultTip: defaultLine?.[1] ?? '' }
+  return { refs, defaultRef, defaultTip: lines.find((l) => l[2] === defaultRef)?.[1] ?? '' }
 }
 
 /** Whether the person turned on the orcaCli setting, which lets Close out and Forget run Orca's CLI. */
@@ -229,20 +230,28 @@ async function otherEmails(orca: OrcaWorkerApi): Promise<string[]> {
   return typeof setting === 'string' ? setting.split(/[\s,;]+/).filter(Boolean) : []
 }
 
-/** Who wrote `key`'s stack across Orca's local repos; null when no repo with it knows your email. */
-async function stackAuthors(orca: OrcaWorkerApi, key: string, focusedPath: string | null): Promise<StackAuthors | null> {
+/**
+ * Who wrote `key`'s stack across Orca's local repos; null when no repo with it knows your email. `noBase`:
+ * its repos with no base branch, whose commits can't be counted.
+ */
+async function stackAuthors(orca: OrcaWorkerApi, key: string, focusedPath: string | null): Promise<{ authors: StackAuthors | null; noBase: string[] }> {
   const repos = await localRepos(orca, focusedPath)
   const alsoMine = await otherEmails(orca)
   let authors: StackAuthors | null = null
+  const noBase: string[] = []
   for (const repo of repos) {
     const { refs, defaultRef, defaultTip } = await scanRefs(repo.path, [`refs/heads/${key}_*`, `refs/remotes/origin/${key}_*`])
     const ours = refs.filter((r) => r.key === key)
-    if (!defaultRef || ours.length === 0) continue
+    if (ours.length === 0) continue
+    if (!defaultRef) {
+      noBase.push(repo.name)
+      continue
+    }
     const counted = await countAuthors(runGit, repo.path, ours, defaultRef, defaultTip, alsoMine)
     const found = counted?.get(key)
     if (found) authors = mergeAuthors(authors, found)
   }
-  return authors
+  return { authors, noBase }
 }
 
 /**
@@ -251,7 +260,9 @@ async function stackAuthors(orca: OrcaWorkerApi, key: string, focusedPath: strin
  * never taken from the panel; a claim counts only on a shared stack.
  */
 async function refusedFor(orca: OrcaWorkerApi, key: string, mode: 'close-out' | 'forget'): Promise<string | null> {
-  const authors = await stackAuthors(orca, key, await focusedPath(orca))
+  const { authors, noBase } = await stackAuthors(orca, key, await focusedPath(orca))
+  // Uncounted authors read as yours, which would let Close out delete a colleague's branches.
+  if (noBase.length) return `No base branch found on origin for ${noBase.join(', ')}, so whose ${key} is can't be told. ${SET_BASE}`
   const stored = await orca.storage.get('claims')
   const claims = stored && typeof stored === 'object' && !Array.isArray(stored) ? (stored as Claims) : {}
   const owner = ownership({ key, authors }, claims)
@@ -323,11 +334,11 @@ async function listStacks(orca: OrcaWorkerApi): Promise<{ stacks: StackSummary[]
     scanned.map(async ({ repo, refs, defaultRef, defaultTip }) => {
       const ours = refs.filter((r) => listedKeys.has(r.key))
       const counted = defaultRef && ours.length > 0 ? await countAuthors(runGit, repo.path, ours, defaultRef, defaultTip, alsoMine) : null
-      return { repo, ours, counted }
+      return { repo, ours, counted, defaultRef }
     })
   )
-  for (const { repo, ours, counted } of counts) {
-    if (ours.length > 0 && !counted) unmatched.push(repo.name)
+  for (const { repo, ours, counted, defaultRef } of counts) {
+    if (defaultRef && ours.length > 0 && !counted) unmatched.push(repo.name)
     for (const [key, found] of counted ?? []) authors.set(key, mergeAuthors(authors.get(key) ?? null, found))
   }
 
@@ -565,7 +576,7 @@ async function stackWorkspaces(orca: OrcaWorkerApi, key: string, byRepo: Map<str
 const HOLD_REFUSAL: Record<HoldReason, string> = {
   uncommitted: 'it has uncommitted changes',
   'outside-orca': "it's a worktree Orca doesn't list",
-  'no-default': 'origin has no develop, main or master to move it to'
+  'no-default': 'no base branch was found on origin to move it to'
 }
 
 /**

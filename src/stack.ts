@@ -6,7 +6,7 @@
 import { execFile } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { parseStackBranch } from './names'
+import { BASE_CONFIG, parseStackBranch } from './names'
 
 export type Git = (
   cwd: string,
@@ -138,8 +138,6 @@ const SQUASH_CHECK_ENV = {
   GIT_COMMITTER_DATE: '@0 +0000'
 }
 
-export const DEFAULT_BRANCH_CANDIDATES = ['develop', 'main', 'master']
-
 export const runGit: Git = (cwd, args, env) =>
   new Promise((resolve) => {
     execFile('git', args, { cwd, encoding: 'utf8', ...(env ? { env: { ...process.env, ...env } } : {}) }, (error, stdout, stderr) => {
@@ -151,6 +149,26 @@ export const runGit: Git = (cwd, args, env) =>
 export { parseStackBranch }
 
 /**
+ * The branch on origin this repo's stacks sit on, or null. The person's own choice (`BASE_CONFIG`) wins,
+ * and one origin lacks is null, never a guess: Update would rebase onto it. Else develop, main or master,
+ * then the default origin names (origin/HEAD). That's last because it goes stale: a clone keeps the one it
+ * was made with, and a team on develop often leaves it at an old master. Never a stack branch.
+ */
+export async function resolveBase(git: Git, repo: string): Promise<string | null> {
+  const prefix = 'refs/remotes/origin/'
+  const chosen = (await git(repo, ['config', '--get', BASE_CONFIG])).stdout
+  const named = chosen ? '' : (await git(repo, ['symbolic-ref', '--quiet', `${prefix}HEAD`])).stdout
+  const head = named.startsWith(prefix) ? named.slice(prefix.length) : null
+  const candidates = (chosen ? [chosen] : ['develop', 'main', 'master', head]).filter(
+    (b): b is string => b !== null && b !== 'HEAD' && !parseStackBranch(b)
+  )
+  if (!candidates.length) return null
+  const listed = await git(repo, ['for-each-ref', '--format=%(refname)', ...candidates.map((b) => prefix + b)])
+  const onOrigin = new Set(listed.stdout.split('\n'))
+  return candidates.find((b) => onOrigin.has(prefix + b)) ?? null
+}
+
+/**
  * Without `key`, the stack checked out in `repo` (HEAD names it). With `key`, that key's stack in the
  * repo, wherever HEAD is: rebasing still needs HEAD on the stack, so `current` says whether it is.
  */
@@ -159,7 +177,6 @@ export function discoverStack(git: Git, repo: string, key: string): Promise<Keye
 export async function discoverStack(git: Git, repo: string, wanted?: string): Promise<StackResult | KeyedStackResult> {
   const run = (...args: string[]) => git(repo, args)
   const ok = async (...args: string[]) => (await run(...args)).code === 0
-  const hasRef = (ref: string) => ok('show-ref', '--verify', '--quiet', ref)
 
   const head = await run('branch', '--show-current')
   if (head.code !== 0) return { kind: 'none', reason: 'not-a-repo' }
@@ -176,13 +193,7 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
     current = head.stdout
   }
 
-  let defaultBranch: string | null = null
-  for (const candidate of DEFAULT_BRANCH_CANDIDATES) {
-    if (await hasRef(`refs/remotes/origin/${candidate}`)) {
-      defaultBranch = candidate
-      break
-    }
-  }
+  const defaultBranch = await resolveBase(git, repo)
 
   const refs = await run(
     'for-each-ref',

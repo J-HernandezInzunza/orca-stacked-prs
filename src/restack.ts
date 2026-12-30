@@ -4,6 +4,7 @@
 // we last saw. Both refuse rather than guess; neither touches the default branch.
 import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
+import { SET_BASE } from './names'
 import type { PrInfo } from './pr-host'
 import type { PrsView } from './protocol'
 import { commitsOnlyIn, discoverStack, forkPoint, type Git, type StackEntry, type StackResult } from './stack'
@@ -91,6 +92,7 @@ type Refused = Extract<RestackResult, { kind: 'refused' }>
 type Stack = Extract<StackResult, { kind: 'stack' }>
 
 const NO_STACK: Refused = { kind: 'refused', reason: 'no-stack', detail: 'This branch is not part of a stack.' }
+const NO_BASE: Refused = { kind: 'refused', reason: 'no-default', detail: `No base branch found on origin. ${SET_BASE}` }
 
 /** Checks on the working tree itself; Update runs these before it fetches. */
 export async function checkWorkingTree(git: Git, repo: string): Promise<Refused | null> {
@@ -258,7 +260,10 @@ export async function restack(
   // Merged branches are done; the lowest unmerged branch is the base.
   const entries = stack.entries.filter((e) => !e.inDefault)
   const byBranch = prs?.kind === 'ok' ? prs.byBranch : {}
-  const refused = (await checkWorkingTree(git, repo)) ?? checkBranches(entries, byBranch)
+  const dirty = await checkWorkingTree(git, repo)
+  if (dirty) return dirty
+  if (!stack.defaultBranch) return NO_BASE
+  const refused = checkBranches(entries, byBranch)
   if (refused) return refused
   if (entries.length < 2) return { kind: 'done', moved: [] }
 
@@ -294,7 +299,7 @@ export async function updateFromDefault(
   const stack = (await discoverStack(git, repo)) as Stack
   if (stack.kind !== 'stack') return NO_STACK
   if (!stack.defaultBranch) {
-    return { kind: 'refused', reason: 'no-default', detail: 'No develop, main or master on origin to update from.' }
+    return NO_BASE
   }
 
   const byBranch = prs?.kind === 'ok' ? prs.byBranch : {}

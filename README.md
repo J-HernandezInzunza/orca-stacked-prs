@@ -45,8 +45,9 @@ It's early, so expect rough edges. [Issues](https://github.com/J-HernandezInzunz
 | **Update from base** | You also want the latest from the base branch, or the bottom PR merged | The whole stack; merged branches drop out |
 | **Push** | You've looked it over | Every branch that differs from origin, each with a lease |
 
-The base is your repo's default branch: the first of `develop`, `main` or `master` that origin has. The button
-names it, so on `main` it reads **Update from main**.
+The base is the branch your stacks land on: `develop`, `main`, `master` or your repo's own default. The
+button names it, so on `main` it reads **Update from main**. If it picks the wrong one, [set it](#more) under
+**Choose the base branch**.
 
 ### Conflicts, resolved
 
@@ -135,9 +136,33 @@ In **Settings → Stacked PRs**:
 </details>
 
 <details>
+<summary>Choose the base branch</summary>
+
+The base is the first of these that origin has:
+
+1. `develop`
+2. `main`
+3. `master`
+4. origin's default branch, such as `trunk`, as your clone recorded it (`git remote set-head origin --auto`
+   refreshes it)
+
+If that's the wrong one, such as a `develop` nobody uses any more, name it in the repo:
+
+```sh
+git config stacked-prs.base main
+```
+
+It applies to that clone and all its worktrees, and isn't shared with your team. If origin doesn't have the
+branch you name, or it's named like a stack branch (`release_2`), the plugin finds no base: nothing is
+rebased, pushed, closed out or forgotten until you fix it.
+`git config --unset stacked-prs.base` goes back to the automatic pick.
+
+</details>
+
+<details>
 <summary>How a stack is read</summary>
 
-- `_1` targets the default branch, the stack's base (`develop`, else `main` or `master` on origin), and `_n` targets `_<n-1>`.
+- `_1` targets the default branch, the stack's base, and `_n` targets `_<n-1>`.
 - When a parent has merged, the next branch falls through to the default branch, even if origin kept the
   merged one. A merged branch that got new commits is still a parent.
 - A branch counts as merged once the default branch has all its commits: through a merge, rebased under new

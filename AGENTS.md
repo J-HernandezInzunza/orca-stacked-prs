@@ -10,6 +10,14 @@ On a conflict, the `conflicts` setting decides Claude Code's part: `ask` (defaul
 
 The panel sends the repo on screen with every per-repo request (`shownTarget()`), and a run keeps the repo it started in: the repo tabs lock while an action runs or Claude Code resolves, and the agent's state remembers its repo, so `agent.alive` and `repo.clean` look there after a reload.
 
+## Which branch is the base
+
+`resolveBase` (`stack.ts`) is the only place that picks a repo's base; the stack, the list and Close out all call it, so they can't disagree.
+
+- origin/HEAD comes last on purpose. A clone keeps the one it was made with, so after a rename from `master` to `main` it can still say `master`, and teams on develop often leave the host's default at an old `master`. Any earlier, Update would rebase onto that.
+- A dead `develop` in a `main` repo still wins. Don't guess at it: right after a release, a live `develop` can look the same. The person sets `git config stacked-prs.base` instead.
+- A `stacked-prs.base` origin lacks is no base, never a fallback. With no base, authors can't be counted and uncounted reads as yours, so `refusedFor` refuses Close out and Forget.
+
 ## Whose a stack is
 
 - The worker counts each stack's authors (`authors.ts`, one `git log --source` per repo over the listed keys' refs only) and sends them with `stacks.list` and `stack.get`. The panel's `ownership()` (`stack-list.ts`) turns them into mine, shared or not mine; the worker uses the same function for its refusals.

@@ -51,7 +51,7 @@ import {
   type StepNumber
 } from './closeout-view'
 import { jiraTeam } from './jira'
-import { parseStackBranch } from './names'
+import { parseStackBranch, SET_BASE } from './names'
 import type { CliResult } from './orca-cli'
 import { KNOWN_HOSTS } from './pr-host'
 import type { BitbucketStatus, CheckStep, CloseOutCheck, Fix, PrsView, RetargetResult, StackStatus, StackSummary, StackView } from './protocol'
@@ -2978,7 +2978,7 @@ function Body({
       <PrsStatus prs={prs} />
       {current.defaultBranch === null && (
         <Text size="xs" muted>
-          No develop, main or master on origin.
+          {`No base branch found on origin. ${SET_BASE}`}
         </Text>
       )}
     </Stack>
