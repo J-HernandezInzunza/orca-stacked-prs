@@ -274,7 +274,7 @@ const CASES = {
     await p.open(`${LIST}&${SLOW}`)
     await p.settle()
     await p.expect(`${STACKS}.length === 6`, 'every recent stack')
-    await p.expect(FITS, `the pills to fit: ${await p.js(MISFITS)}`)
+    await p.expect(`${MISFITS} === ''`, `the pills to fit: ${await p.js(MISFITS)}`)
     await p.expect('document.documentElement.scrollWidth <= innerWidth', 'nothing wider than the panel')
     await p.expect(`document.querySelector('.is-ready').previousElementSibling.dataset.key === 'heading:In progress'`, 'a finished stack to stay where it was read')
   },
