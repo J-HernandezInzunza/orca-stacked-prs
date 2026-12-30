@@ -2,7 +2,7 @@
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, assert, test } from 'orca/testing'
-import { discoverStack, runGit } from './stack'
+import { discoverStack, resolveBase, runGit } from './stack'
 import { changeOnOrigin, makeFixture, makeStack, mergeOnOrigin, type Fixture } from './testing/fixture'
 
 let f: Fixture
@@ -78,6 +78,51 @@ test('detects main or master when origin has no develop', async () => {
   makeStack(f, 'PROJ-1', 1)
   const result = await discover()
   assert.equal(result.kind === 'stack' && result.defaultBranch, 'main')
+})
+
+/** Another branch on origin, at its default branch's tip. */
+const alsoOnOrigin = (branch: string) => f.git('push', '-q', 'origin', `HEAD:refs/heads/${branch}`)
+const originHead = (branch: string) => f.git('symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${branch}`)
+
+test("the base is origin's own default branch when it has no develop, main or master", async () => {
+  f = makeFixture('trunk')
+  assert.equal(await resolveBase(runGit, f.repo), null, 'origin/HEAD unset: nothing says trunk is it')
+  originHead('trunk')
+  assert.equal(await resolveBase(runGit, f.repo), 'trunk')
+})
+
+test('an origin/HEAD never outranks develop, main or master: a clone keeps the one it was made with', async () => {
+  f = makeFixture('master')
+  alsoOnOrigin('trunk')
+  originHead('trunk')
+  assert.equal(await resolveBase(runGit, f.repo), 'master')
+  originHead('master')
+  alsoOnOrigin('main')
+  assert.equal(await resolveBase(runGit, f.repo), 'main', 'renamed from master, which origin kept')
+  alsoOnOrigin('develop')
+  assert.equal(await resolveBase(runGit, f.repo), 'develop', "a team on develop often leaves the host's default at master")
+})
+
+test("an origin/HEAD that names a branch origin no longer has, or a stack branch, isn't the base", async () => {
+  f = makeFixture('main')
+  originHead('gone')
+  assert.equal(await resolveBase(runGit, f.repo), 'main')
+  makeStack(f, 'PROJ-1', 1)
+  originHead('PROJ-1_1')
+  assert.equal(await resolveBase(runGit, f.repo), 'main')
+})
+
+test('stacked-prs.base in git config wins, from any worktree, and one origin lacks is no base rather than a guess', async () => {
+  f = makeFixture()
+  alsoOnOrigin('release/2')
+  f.git('config', 'stacked-prs.base', 'release/2')
+  makeStack(f, 'PROJ-1', 1)
+  f.git('checkout', '-q', 'develop')
+  assert.equal(await resolveBase(runGit, f.worktree('PROJ-1_1')), 'release/2')
+  for (const wrong of ['relaese/2', 'origin/develop', 'release/*', 'HEAD', 'PROJ-1_1']) {
+    f.git('config', 'stacked-prs.base', wrong)
+    assert.equal(await resolveBase(runGit, f.repo), null, wrong)
+  }
 })
 
 test('a branch with no _N suffix is standalone', async () => {

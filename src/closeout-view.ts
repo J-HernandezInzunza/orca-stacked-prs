@@ -43,7 +43,7 @@ export function closeOutWait(repo: string, repos: string[], status: StackStatus 
 const HOLD_TEXT: Record<HoldReason, string> = {
   uncommitted: 'checked out with uncommitted changes; commit or stash them, then check again',
   'outside-orca': "checked out in a worktree Orca doesn't list",
-  'no-default': 'checked out, and origin has no develop, main or master to move it to'
+  'no-default': 'checked out, and no base branch was found on origin to move it to'
 }
 
 const KEEP_TEXT: Record<KeepReason, string> = {

@@ -6,7 +6,9 @@ import { afterEach, assert, hostError, mockHost as baseMockHost, mountWorker, te
 import { makeFakeBitbucket, pr, type FakeBitbucket, type RawPr } from './testing/fake-bitbucket'
 import { ghPr, makeFakeGh, type FakeGh } from './testing/fake-gh'
 import { changeOnOrigin, makeFixture, makeStack, mergeOnOrigin, type Fixture } from './testing/fixture'
+import { gatherRepo } from './closeout'
 import type { CheckStep } from './protocol'
+import { discoverStack, runGit } from './stack'
 import * as main from './worker'
 
 let f: Fixture
@@ -382,7 +384,7 @@ function commitAs(author: string, name: string) {
 }
 const DANA = 'Dana Reyes <dana@example.com>'
 
-async function listed(settings: Record<string, string> = {}): Promise<{ stacks: { key: string; authors: unknown }[]; unmatched: string[] }> {
+async function listed(settings: Record<string, string> = {}): Promise<{ stacks: { key: string; authors: unknown }[]; unmatched: string[]; noBase?: string[] }> {
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
     settings,
@@ -393,9 +395,9 @@ async function listed(settings: Record<string, string> = {}): Promise<{ stacks: 
     }
   })
   const worker = await mountWorker(main, { host })
-  const { stacks, unmatched } = await worker.request('stacks.list')
+  const { stacks, unmatched, noBase } = await worker.request('stacks.list')
   await worker.deactivate()
-  return { stacks: stacks.map(({ key, authors }) => ({ key, authors })), unmatched }
+  return { stacks: stacks.map(({ key, authors }) => ({ key, authors })), unmatched, noBase }
 }
 
 test("stacks.list counts each stack's commits off the default branch by author, yours by user.email", async () => {
@@ -516,6 +518,42 @@ test("Close out refuses a stack that isn't yours: none of your commits, or share
   assert.notEqual((await claimed.request('closeout.check', { key: 'MIX-1' })).view.kind, 'not-yours', 'claimed as yours')
   assert.equal((await claimed.request('closeout.check', { key: 'DANA-1' })).view.kind, 'not-yours', 'only a shared stack can be claimed')
   await claimed.deactivate()
+})
+
+test('on a repo whose default is trunk, the list, the stack and Close out all use it', async () => {
+  f = makeFixture('trunk')
+  f.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
+  makeStack(f, 'MINE-1', 1)
+  f.git('checkout', '-q', 'trunk')
+
+  assert.deepEqual((await listed()).stacks, [{ key: 'MINE-1', authors: { mine: 1, others: [] } }])
+  const view = await discoverStack(runGit, f.repo, 'MINE-1')
+  assert.equal(view.kind === 'stack' && view.defaultBranch, 'trunk')
+  const facts = await gatherRepo(runGit, { name: 'back', path: f.repo, key: 'MINE-1', prs: null })
+  assert.equal(facts.defaultBranch, 'trunk')
+})
+
+test("with no base, whose a stack is can't be told, so Close out and Forget refuse", async () => {
+  f = makeFixture()
+  f.git('checkout', '-q', '-b', 'DANA-1_1')
+  commitAs(DANA, 'd1')
+  f.git('checkout', '-q', 'develop')
+  f.git('config', 'stacked-prs.base', 'devleop')
+  const tip = f.git('rev-parse', 'DANA-1_1')
+
+  const { unmatched, noBase } = await listed()
+  assert.deepEqual([unmatched, noBase], [[], ['back']], "the base is what's missing, not your email")
+
+  const worker = await workerWith()
+  for (const mode of [undefined, 'forget'] as const) {
+    const { view } = await worker.request('closeout.check', { key: 'DANA-1', ...(mode && { mode }) })
+    assert.equal(view.kind, 'not-yours')
+    assert.match(view.kind === 'not-yours' ? view.message : '', /^No base branch found on origin for back/)
+    const deleted = await worker.request('closeout.delete', { key: 'DANA-1', repo: 'back', branch: 'DANA-1_1', side: 'local', tip, optIn: false, ...(mode && { mode }) })
+    assert.equal(deleted.ok, false)
+  }
+  assert.equal(f.git('rev-parse', 'DANA-1_1'), tip, 'kept')
+  await worker.deactivate()
 })
 
 test("Forget plans and deletes only the local copies of a stack that isn't yours, and never touches origin", async () => {
@@ -1228,6 +1266,19 @@ function twoRepos(names = { back: 'back', front: 'front' }) {
 }
 
 const branchesOf = (view: { kind: string; entries?: { branch: string }[] }) => (view.kind === 'stack' ? view.entries?.map((e) => e.branch) : view.kind)
+
+test('one repo with no base is enough to refuse Close out, though the stack is yours in the other', async () => {
+  const { other, host } = twoRepos()
+  try {
+    other.git('config', 'stacked-prs.base', 'devleop')
+    const worker = await mountWorker(main, { host })
+    const { view } = await worker.request('closeout.check', { key: 'PROJ-1' })
+    await worker.deactivate()
+    assert.match(view.kind === 'not-yours' ? view.message : view.kind, /^No base branch found on origin for front,/)
+  } finally {
+    other.cleanup()
+  }
+})
 
 test('stack.get reads the named repo, says which it read and which repos have the key', async () => {
   const { other, host } = twoRepos()
