@@ -12,24 +12,37 @@ import { serve } from './web-server.mjs'
 const WIDTHS = [220, 380, 900]
 const SLOW = 'wait=1200,2500,2500'
 
-/** Runs in the page: Chrome's own layout-shift score, and every part that isn't where it was a frame ago. */
+/**
+ * Runs in the page: Chrome's own layout-shift score, and every part that isn't where it was a frame ago. A card standing
+ * aside slides on purpose, so that's kept apart, by branch: its steps, and what's in the card is measured from the card.
+ */
 function watch() {
-  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, #actions button, .row, .name, .number, .state, .detail, .pr, .ci'
+  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, #actions button, .row, .name, .number, .title, .state, .detail, .pr, .ci'
   const places = new WeakMap()
-  const watched = { shift: 0, moved: {}, biggestStep: 0, animations: 0 }
+  const watched = { shift: 0, moved: {}, slides: {}, biggestStep: 0, animations: 0 }
+  const asides = new Map()
   window.watched = watched
   new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) watched.shift += entry.value
   }).observe({ type: 'layout-shift', buffered: true })
   const look = () => {
     watched.animations = Math.max(watched.animations, document.getAnimations().filter((animation) => animation.effect.getComputedTiming().duration > 1).length)
+    for (const card of document.querySelectorAll('#stack .card')) {
+      const { key } = card.parentElement.dataset
+      const aside = parseFloat(getComputedStyle(card).translate) || 0
+      const step = aside - (asides.get(key) ?? aside)
+      asides.set(key, aside)
+      if (step) (watched.slides[key] ??= []).push(Math.round(step * 10) / 10)
+    }
     for (const part of document.querySelectorAll(PARTS)) {
       if (!part.checkVisibility({ visibilityProperty: true })) {
         places.delete(part)
         continue
       }
       const { left, top } = part.getBoundingClientRect()
-      const place = { left, top: part.closest('#top') ? top : top + scrollY }
+      const card = part.closest('.card')
+      const aside = card ? parseFloat(getComputedStyle(card).translate) || 0 : 0
+      const place = { left: left - aside, top: part.closest('#top') ? top : top + scrollY }
       const before = places.get(part)
       places.set(part, place)
       if (!before) continue
@@ -63,7 +76,14 @@ function player(tab, url, width) {
     /** Presses one of the stack's buttons, from the keyboard's focus. */
     press: (action) => js(`{ const button = document.querySelector('[data-action="${action}"]'); button.focus(); button.click() }`),
     /** From here on only: what came before was someone else's case. */
-    restart: () => js('Object.assign(watched, { shift: 0, moved: {}, biggestStep: 0, animations: 0 })'),
+    restart: () => js('Object.assign(watched, { shift: 0, moved: {}, slides: {}, biggestStep: 0, animations: 0 })'),
+    /** Only this branch's card slid, all one way, in small steps. */
+    async expectSlide(branch, way) {
+      const slides = await js('watched.slides')
+      const steps = slides[branch] ?? []
+      const isSmooth = steps.length >= 4 && steps.every((step) => step * way > 0 && Math.abs(step) <= 8)
+      if (Object.keys(slides).join() !== branch || !isSmooth) throw new Error(`Expected only ${branch} to slide: ${JSON.stringify(slides)}`)
+    },
     async expect(code, what) {
       if (!(await js(code))) throw new Error(`Expected ${what}`)
     }
@@ -156,6 +176,8 @@ const CASES = {
   'Restack, then Push': async (p) => {
     await p.open(STACK)
     await p.settle()
+    await p.expect(`document.querySelectorAll('.is-off').length === 1 && document.querySelector('.is-off').dataset.link === 'broken'`, 'the top branch to stand aside')
+    await p.restart()
     await p.press('restack')
     await sleep(200)
     await p.expect(`document.querySelector('.state').textContent === 'rebasing…'`, 'the branch to say it is rebasing')
@@ -163,6 +185,8 @@ const CASES = {
     await p.settle()
     await p.expect(`document.querySelector('#result h2').textContent === 'Restacked' && !document.querySelector('#result').inert`, 'the result')
     await p.expect(`document.activeElement.dataset.action === 'restack'`, 'the focus to stay')
+    await p.expectSlide('APP-51_3', -1)
+    await p.expect(`document.querySelector('.is-off') === null && document.querySelector('.row').dataset.link === 'joined'`, 'the link to be back')
     await p.expect(FITS, 'the buttons and the result to fit')
     await p.press('push')
     await p.settle()
@@ -225,6 +249,8 @@ async function landing(p, tab) {
   await tab.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await p.open(STACK)
   await p.settle()
+  await p.press('restack')
+  await p.settle()
   await p.refresh(`stage.twists.add('bottom-landed')`)
   const calm = await p.js('watched')
   if (calm.animations) throw new Error('Something was animated with reduced motion on')
@@ -235,6 +261,8 @@ async function landing(p, tab) {
 /** The main states, as pictures: what each opens, and what's done before it's taken. */
 const SHOTS = {
   'first-open': ['wait=60000,0,0', () => sleep(500)],
+  joined: ['twists=restacked,pushed', (p) => p.settle()],
+  'middle-off': ['twists=middle-behind', (p) => p.settle()],
   'git-only': ['wait=60,60000,60000', () => sleep(1000)],
   stack: ['', (p) => p.settle()],
   'row-open': ['', (p) => p.settle().then(() => p.js(`document.querySelectorAll('.open')[1].click()`)).then(() => sleep(400))],
