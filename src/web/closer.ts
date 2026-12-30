@@ -37,6 +37,8 @@ export type CloserDeps = {
   hold(): () => Promise<void>
   /** Nothing of the stack is left, so neither is what was said about whose it is. */
   forgetClaim(key: string): void
+  /** Keeps a run where a reopened panel finds it: how to put a branch back may be nowhere else. Null once it was left. */
+  remember(closing: Closing | null): void
   show(): void
 }
 
@@ -55,6 +57,7 @@ export function createCloser(deps: CloserDeps) {
   function change(changes: Partial<Closing>): void {
     if (!closing) return
     closing = { ...closing, ...changes }
+    if (closing.run) deps.remember(closing)
     deps.show()
   }
 
@@ -198,6 +201,13 @@ export function createCloser(deps: CloserDeps) {
       closing = { key, repo, doing: null, since: null, check: null, problem: null, run: null, optIn: {}, remove: false, result: null }
       void check()
     },
+    /** Shows a run that the panel was closed on. The row it was on may or may not have finished, so that's checked again. */
+    resume(left: Closing): void {
+      const wasRunning = left.run?.status === 'running'
+      const result = wasRunning ? halted('Close out stopped', 'The panel was closed. Everything marked done is done.') : left.result
+      closing = { ...left, since: null, doing: null, result, run: left.run && { ...left.run, status: wasRunning ? 'stopped' : left.run.status } }
+      deps.show()
+    },
     /** Checks again, unless it's done. */
     recheck(): void {
       if (closing?.since === null && isUnfinished()) void check()
@@ -230,6 +240,7 @@ export function createCloser(deps: CloserDeps) {
       if (isRunning()) return
       latest++
       closing = null
+      deps.remember(null)
     }
   }
 }
