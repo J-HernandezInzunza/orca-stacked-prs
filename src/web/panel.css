@@ -156,7 +156,7 @@ main { margin-top: 6px; }
 
 /* A narrow sidebar puts the pills under the branch, side by side. Their line is kept too. */
 @media (max-width: 299px) {
-  #actions button { padding: 0 4px; }
+  #actions button { padding: 0 2px; font-size: 12px; }
   #actions svg { display: none; }
   .card { grid-template-columns: minmax(0, 1fr); }
   .open { padding-bottom: 2px; }
