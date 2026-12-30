@@ -427,11 +427,12 @@ const CASES = {
     await p.expect(`document.querySelector('#accounts .name').textContent === 'Not connected' && document.querySelector('#connect').ariaDisabled === 'true'`, 'nothing to send yet')
     await p.js(`{ const type = (field, text) => { field.focus(); field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })) }
       type(document.querySelector('#email'), 'sam@example.com'); type(document.querySelector('#token'), 'made-up') }`)
-    await p.expect(FITS, 'the buttons to fit')
+    await p.expect(`${ACCOUNTS_FIT} === ''`, `everything to fit: ${await p.js(ACCOUNTS_FIT)}`)
     await p.js(`stage.answer = { ok: false, message: 'Bitbucket answered 401: the token is wrong.' }; document.querySelector('#connect').click()`)
     await p.settle()
     await p.expect(`document.querySelector('#token').value === '' && document.activeElement.id === 'token' && document.querySelector('#email').value === 'sam@example.com'`, 'only the token to type again')
     await p.expect(`document.querySelector('#result .lines').textContent.includes('401')`, 'why')
+    await p.expect(FITS, 'the reason to fit')
     await p.js(`document.querySelector('#token').value = 'made-up'; document.querySelector('#token').dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#connect').click()`)
     await p.settle()
     await p.expect(`document.querySelector('#accounts .name').textContent === 'Connected'`, 'the account')
