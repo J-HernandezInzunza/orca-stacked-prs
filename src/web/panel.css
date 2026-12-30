@@ -163,7 +163,7 @@ main { margin-top: 6px; }
 /* The list of every stack: the same cards, one for each stack, so none of them are joined. */
 #stacks .row { --place: var(--link); }
 #stacks .row.is-ready { --place: var(--on); }
-#stacks .card { grid-template-columns: minmax(0, 1fr) 128px; width: 100%; }
+#stacks .card { grid-template-columns: minmax(0, 1fr) 138px; width: 100%; }
 #stacks .card:has(.open:hover) { background: var(--orca-accent, light-dark(#eee, #333)); }
 /* The whole card opens its stack. */
 #stacks .card .open::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
@@ -224,11 +224,10 @@ main { margin-top: 6px; }
   .repos .detail { display: none; }
   .links { grid-template: var(--row-line) / 1fr 1fr; padding: 2px 8px 6px calc(var(--dot-at) + var(--dot) + 9px); }
   #stacks .card { grid-template-columns: minmax(0, 1fr); }
-  /* As wide as their words: "ready to close out" needs more than half. */
-  #stacks .links { display: flex; grid-row: 2; grid-column: 1; }
-  #stacks .links .pill { padding-inline: 5px; }
-  #stacks .links .pill[data-tone="neutral"] { padding-inline: 0; }
-  #stacks .links .is-pending { width: 72px; }
+  /* The first may be wider than its place: "ready to close out" has no second one beside it. */
+  #stacks .links { grid-row: 2; grid-column: 1; grid-template-columns: 70px minmax(0, 1fr); }
+  #stacks .links .pill:first-child { width: max-content; min-width: 100%; max-width: none; padding-inline: 5px; }
+  #stacks .links .pill[data-tone="neutral"] { text-align: left; }
 }
 
 .is-still * { transition: none !important; animation: none !important; }

@@ -35,21 +35,20 @@
       </div>
     </div>
 
-    <main>
-      <div id="branches">
-        <div id="leaving" class="leaving" aria-hidden="true"></div>
-        <ol id="stack" class="rows" aria-label="Branches, top of the stack first"></ol>
-      </div>
-      <div id="stacks" hidden>
-        <div id="cards-leaving" class="leaving" aria-hidden="true"></div>
-        <ul id="list" class="rows" aria-label="Stacks"></ul>
-      </div>
-      <section id="notice" hidden>
-        <h2></h2>
-        <p></p>
-        <button id="retry" type="button">Try again</button>
-      </section>
+    <!-- One page at a time, each with a place of its own, so turning to the other moves nothing. -->
+    <main id="branches">
+      <div id="leaving" class="leaving" aria-hidden="true"></div>
+      <ol id="stack" class="rows" aria-label="Branches, top of the stack first"></ol>
     </main>
+    <main id="stacks" hidden>
+      <div id="cards-leaving" class="leaving" aria-hidden="true"></div>
+      <ul id="list" class="rows" aria-label="Stacks"></ul>
+    </main>
+    <section id="notice" hidden>
+      <h2></h2>
+      <p></p>
+      <button id="retry" type="button">Try again</button>
+    </section>
 
     <!-- What an action left to say. It slides over the page's end, so nothing makes way for it. -->
     <section id="result" aria-live="polite" inert>

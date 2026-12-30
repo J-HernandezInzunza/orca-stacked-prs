@@ -19,11 +19,14 @@ const SLOW = 'wait=1200,2500,2500'
 function watch() {
   const PARTS = '#title, #subtitle, #refresh, #status-text, #why, #actions button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
   const places = new WeakMap()
-  const watched = { shift: 0, moved: {}, slides: {}, biggestStep: 0, animations: 0 }
+  const watched = { shift: 0, shifted: [], moved: {}, slides: {}, biggestStep: 0, animations: 0 }
   const asides = new Map()
   window.watched = watched
   new PerformanceObserver((list) => {
-    for (const entry of list.getEntries()) watched.shift += entry.value
+    for (const entry of list.getEntries()) {
+      watched.shift += entry.value
+      for (const { node } of entry.sources) watched.shifted.push(node?.id || node?.className || node?.nodeName)
+    }
   }).observe({ type: 'layout-shift', buffered: true })
   const look = () => {
     watched.animations = Math.max(watched.animations, document.getAnimations().filter((animation) => animation.effect.getComputedTiming().duration > 1).length)
@@ -76,7 +79,7 @@ function player(tab, url, width) {
     /** Presses one of the stack's buttons, from the keyboard's focus. */
     press: (action) => js(`{ const button = document.querySelector('[data-action="${action}"]'); button.focus(); button.click() }`),
     /** From here on only: what came before was someone else's case. */
-    restart: () => js('Object.assign(watched, { shift: 0, moved: {}, slides: {}, biggestStep: 0, animations: 0 })'),
+    restart: () => js('Object.assign(watched, { shift: 0, shifted: [], moved: {}, slides: {}, biggestStep: 0, animations: 0 })'),
     /** Only this branch's card slid, all one way, in small steps. */
     async expectSlide(branch, way) {
       const slides = await js('watched.slides')
@@ -97,6 +100,7 @@ const FITS = `[...document.querySelectorAll('#actions button, #result')].every((
   const { left, right, bottom } = part.getBoundingClientRect()
   return left >= 0 && right <= innerWidth && bottom <= innerHeight && part.scrollWidth <= part.clientWidth
 }) && [...document.querySelectorAll('#actions span, .links .pill, .repos .pill')].every((text) => text.scrollWidth <= text.clientWidth + 1)`
+const MISFITS = `[...document.querySelectorAll('.links .pill, .repos .pill')].filter((text) => text.scrollWidth > text.clientWidth + 1).map((text) => text.textContent + ' ' + text.scrollWidth + '>' + text.clientWidth).join(', ')`
 const LIST = 'stack=none'
 const STACKS = `[...document.querySelectorAll('#list [data-key^="stack:"]')]`
 const CASES = {
@@ -270,7 +274,7 @@ const CASES = {
     await p.open(`${LIST}&${SLOW}`)
     await p.settle()
     await p.expect(`${STACKS}.length === 6`, 'every recent stack')
-    await p.expect(FITS, 'the pills to fit')
+    await p.expect(FITS, `the pills to fit: ${await p.js(MISFITS)}`)
     await p.expect('document.documentElement.scrollWidth <= innerWidth', 'nothing wider than the panel')
     await p.expect(`document.querySelector('.is-ready').previousElementSibling.dataset.key === 'heading:In progress'`, 'a finished stack to stay where it was read')
   },
@@ -284,6 +288,9 @@ const CASES = {
   },
   "The list's PRs can't be read, then can": async (p) => {
     await p.open(LIST)
+    await p.settle()
+    // Seen before, so Refresh has no stack left to move to the top.
+    await p.open(LIST, { isReopened: true })
     await p.settle()
     await p.refresh(`stage.fail['stacks.status'] = 'no network'`)
     await p.expect(`document.querySelector('#status').dataset.tone === 'warning' && document.querySelector('#list .links .pill').textContent === 'ready to close out'`, 'a warning, and the last PRs to stay')
@@ -416,8 +423,10 @@ const results = await Promise.all(
       for (const [name, play] of Object.entries(CASES)) {
         try {
           await play(p)
-          const { shift, moved } = await p.js('watched')
+          const { shift, shifted, moved } = await p.js('watched')
           const parts = Object.entries(moved).map(([part, px]) => `${part} ${px}px`)
+          // Chrome's own word on what shifted, for what the parts above don't cover.
+          if (shift && !parts.length) parts.push(...new Set(shifted))
           found[name] = shift || parts.length ? `${shift.toFixed(4)} (${parts.join(', ')})` : '0'
         } catch (error) {
           found[name] = error.message
