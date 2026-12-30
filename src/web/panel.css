@@ -228,8 +228,8 @@ pre { margin-top: 4px; padding: 8px 10px; overflow-x: auto; border: 1px solid va
 #retry:hover { background: var(--orca-accent, light-dark(#eee, #333)); }
 
 @media (min-width: 500px) {
-  .actions { grid-template-columns: repeat(3, 1fr); }
-  .actions button:first-child { grid-column: auto; }
+  #actions { grid-template-columns: repeat(3, 1fr); }
+  #actions button:first-child { grid-column: auto; }
   .branch { display: grid; grid-template-columns: minmax(150px, auto) minmax(0, 1fr); gap: 8px; }
   .title { display: block; height: var(--row-line); overflow: hidden; color: var(--neutral); line-height: var(--row-line); text-overflow: ellipsis; white-space: nowrap; }
 }
