@@ -63,7 +63,7 @@ const IMAGES = [
     icon: true,
     title: 'Stacked PRs',
     lede: "Stacked branches in Orca's sidebar, with every PR and build beside them.",
-    points: ['Restack, update from develop and push the whole stack', 'PRs and CI from GitHub or Bitbucket', 'Close out a merged stack in one pass'],
+    points: ['Restack, update from base and push the whole stack', 'PRs and CI from GitHub or Bitbucket', 'Close out a merged stack in one pass'],
     panels: ['showcase-list-dark', 'showcase-stack-dark']
   },
   {
@@ -71,7 +71,7 @@ const IMAGES = [
     theme: 'light',
     title: 'Stacked PRs',
     lede: 'Every stack on this machine, yours first.',
-    body: 'Each stack shows its branches with their PRs and CI. Restack after a fix, update from develop, push with a lease.',
+    body: 'Each stack shows its branches with their PRs and CI. Restack after a fix, update from base, push with a lease.',
     panels: ['showcase-list-light', 'showcase-stack-light']
   },
   {
@@ -79,7 +79,7 @@ const IMAGES = [
     theme: 'dark',
     title: 'Stacked PRs',
     lede: 'Every stack on this machine, yours first.',
-    body: 'Each stack shows its branches with their PRs and CI. Restack after a fix, update from develop, push with a lease.',
+    body: 'Each stack shows its branches with their PRs and CI. Restack after a fix, update from base, push with a lease.',
     panels: ['showcase-list-dark', 'showcase-stack-dark']
   },
   {

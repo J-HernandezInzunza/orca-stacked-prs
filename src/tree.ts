@@ -144,6 +144,7 @@ function entryRow(
   entry: StackEntry,
   entries: StackEntry[],
   current: string | null,
+  defaultBranch: string | null,
   prs: PrsView | null,
   progress: Progress | undefined
 ): StackRowView {
@@ -199,7 +200,7 @@ function entryRow(
     badges.push({ text: 'wrong target', tone: 'warning' })
     detail.push(`PR targets ${pr.destination}, should be ${entry.parent}`)
   }
-  if (entry.inDefault && !progress) badges.push({ text: 'in develop', tone: 'success' })
+  if (entry.inDefault && !progress) badges.push({ text: `in ${defaultBranch}`, tone: 'success' })
   // "In sync" only when nothing is wrong and nothing is running on this branch, and not before the PRs
   // land: they can still find it off target or merged (git's problems above show at once, PRs only add).
   if (!progress && badges.length === 0 && prs !== null) badges.push({ text: 'in sync', tone: 'success' })
@@ -239,7 +240,7 @@ export function buildRows(
   const lost = (e: StackEntry) => parentLost(e, byBranch[e.branch])
   const rows: StackRowView[] = []
   const walk = (entry: StackEntry) => {
-    rows.push(entryRow(entry, stack.entries, stack.current, prs, progress[entry.branch]))
+    rows.push(entryRow(entry, stack.entries, stack.current, stack.defaultBranch, prs, progress[entry.branch]))
     for (const child of stack.entries.filter((e) => !lost(e) && e.parent === entry.branch)) {
       walk(child)
     }

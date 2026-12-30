@@ -47,7 +47,7 @@ won't tell you.
 ## Code map
 
 - `src/stack.ts`: stack discovery from git.
-- `src/restack.ts`: Restack, Update from develop, Push, and the merged-PR fixes.
+- `src/restack.ts`: Restack, Update from base, Push, and the merged-PR fixes.
 - `src/tree.ts`: turns the stack and its PRs into the panel's per-branch cards and badges, and a repo's tab (`repoTab`).
 - `src/stack-list.ts`: the stacks list: which stacks fold away as older, whose each stack is (`ownership`, with claims), how they group, and each card's pills and line, or lines per repo (`repoLine`).
 - `src/authors.ts`: counts a repo's stack commits by author, yours by `user.email` and the emails setting.

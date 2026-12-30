@@ -4,6 +4,8 @@
 
 - A new icon, with a lighter case that stands out on dark backgrounds.
 - The Atlassian page's token field is labelled **Bitbucket API token**, since that is the token it takes.
+- A merged branch's badge names the repo's own default branch (**in main**), instead of always saying **in develop**.
+- The listing says **update from base**, since the button names whichever of `develop`, `main` or `master` the repo uses.
 
 ## 0.3.0
 
