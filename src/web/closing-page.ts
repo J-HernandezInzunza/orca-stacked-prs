@@ -87,7 +87,7 @@ function itemsOf(plan: Plan, closing: Closing): ClosingItem[] {
     const id = optKey(branch)
     const isOn = !!optIn[id]
     const copies = { local: run?.copies[copyKey(branch, 'local')], origin: run?.copies[copyKey(branch, 'origin')] }
-    const row = work(`branch:${id}`, isOneRepo ? branch.branch : `${branch.branch} · ${branch.repo}`, branchRow(branch, copies, isOn), branchRow(branch, {}, isOn))
+    const row = work(`branch:${id}`, isOneRepo ? branch.branch : `${branch.branch} · ${branch.repo}`, branchRow(branch, copies, isOn), branchRow(branch, {}, false))
     const isDeclined = branch.local.action === 'opt-in' || branch.origin.action === 'opt-in'
     const isKept = branch.local.action === 'keep' && 'tip' in branch.local
     // Its place is there from the start, so nothing makes way for it once the run is over.
@@ -102,7 +102,7 @@ function itemsOf(plan: Plan, closing: Closing): ClosingItem[] {
   return items
 }
 
-/** `planned` is the row before it ran: its note stays, and what went wrong is said in the result instead. */
+/** `planned` is the row before it was ticked or ran: its note stays, and what went wrong is said in the result instead. */
 function work(key: string, name: string, row: RowView, planned: RowView): Extract<ClosingItem, { kind: 'work' }> {
   return { key, kind: 'work', mark: row.mark, name, detail: row.detail, note: planned.note, choice: null }
 }

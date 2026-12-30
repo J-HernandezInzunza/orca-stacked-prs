@@ -57,6 +57,14 @@ test('what restores the branches comes last, one block for each repo', () => {
   assert.deepEqual(last, { key: 'restore:dashboard', kind: 'restore', repo: 'dashboard', commands: restores.map(({ command }) => command).join('\n') })
 })
 
+test('ticking a declined branch keeps the note that says what it loses', () => {
+  const declined = { ...plan, branches: [{ ...plan.branches[0], pr: pr(71, 'DECLINED'), local: { action: 'opt-in', tip: '8d07b4e' } } as BranchPlan] }
+  const check = { view: declined, steps: [], cli: true }
+  const note = (optIn: Closing['optIn']) => (items({ check, optIn }).at(-1) as Extract<ClosingItem, { kind: 'work' }>).note
+  assert.match(note({}) ?? '', /isn't merged anywhere/)
+  assert.equal(note({ 'dashboard:APP-38_1': true }), note({}))
+})
+
 test('Delete anyway has its place from the start, and works once the run is over', () => {
   const choice = (changes: Partial<Closing>) => (items(changes).at(-1) as Extract<ClosingItem, { kind: 'work' }>).choice
   assert.equal(choice({})?.isBlocked, true)

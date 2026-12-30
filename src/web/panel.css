@@ -198,12 +198,13 @@ main { margin-top: 6px; }
 #closing .name, #closing .detail { display: block; }
 #closing .name { font-weight: 500; }
 #closing .card .why { color: var(--warning); }
-.mark { --mark: var(--link); position: absolute; top: 11px; left: calc(var(--dot-at) - var(--dot) - 1px); width: 10px; height: 10px; border: 2px solid var(--mark); border-radius: 50%; transition: border-color var(--quick), background var(--quick); }
+.mark { --mark: var(--link); position: absolute; top: 11px; left: calc(var(--dot-at) - var(--dot) - 1px); }
+.mark::before { content: ""; display: block; box-sizing: border-box; width: 10px; height: 10px; border: 2px solid var(--mark); border-radius: 50%; transition: border-color var(--quick), background var(--quick); }
 .mark[data-mark="done"] { --mark: var(--on); }
 .mark[data-mark="kept"] { --mark: var(--warning); }
 .mark[data-mark="failed"] { --mark: var(--danger); }
-.mark:is([data-mark="done"], [data-mark="failed"], [data-mark="kept"]) { background: var(--mark); }
-.mark[data-mark="running"] { border-top-color: var(--accent); animation: turn 0.8s linear infinite; }
+.mark:is([data-mark="done"], [data-mark="failed"], [data-mark="kept"])::before { background: var(--mark); }
+.mark[data-mark="running"]::before { border-top-color: var(--accent); animation: turn 0.8s linear infinite; }
 .tick { display: flex; gap: 8px; align-items: center; min-height: 26px; font-weight: 500; cursor: pointer; }
 .tick input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
 .press { height: 24px; margin-top: 4px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); border-radius: 6px; background: none; color: var(--danger); font-size: 12px; cursor: pointer; }
