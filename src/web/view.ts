@@ -211,7 +211,9 @@ export function createView(handlers: Handlers) {
   function arrange(before: HTMLElement[], keys: string[], isOther: boolean): void {
     const tops = new Map(before.map((row) => [row, row.offsetTop]))
     const byKey = new Map(before.map((row) => [row.dataset.key, row]))
-    const after = keys.map((key, i) => (isOther ? before[i] : byKey.get(key)) ?? newRow())
+    // Another stack takes over the rows by position. The base's is laid out its own way, so it's never one of them.
+    const sameKind = (row: HTMLElement | undefined, key: string) => (row?.classList.contains('is-base') === key.startsWith('default:') ? row : undefined)
+    const after = keys.map((key, i) => (isOther ? sameKind(before[i], key) : byKey.get(key)) ?? newRow())
     after.forEach((row, i) => {
       if (row.dataset.key !== keys[i] && isOther) closeRow(row)
       row.dataset.key = keys[i]
