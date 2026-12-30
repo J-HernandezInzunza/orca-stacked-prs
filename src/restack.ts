@@ -430,6 +430,8 @@ async function freshEntry(git: Git, repo: string, branch: string): Promise<Found
   if (!fetched.ok) return { ok: false, message: fetched.message }
   const stack = await discoverStack(git, repo)
   if (stack.kind !== 'stack') return { ok: false, message: NO_STACK.detail }
+  // Without one, work that already landed looks unmerged, and Undo would rewind origin over it.
+  if (!stack.defaultBranch) return { ok: false, message: NO_BASE.detail }
   const entry = stack.entries.find((e) => e.branch === branch)
   if (!entry) return { ok: false, message: `${branch} is not part of this stack.` }
   return { stack, entry }

@@ -153,9 +153,10 @@ declare module 'orca' {
     'stack.get': { input: Partial<Keyed>; output: StackView }
     /**
      * Every stack with a local branch or an Orca workspace, across Orca's local git repos, with who wrote
-     * it; `unmatched` names the repos where `user.email` matches no commit. Git only, no network.
+     * it; `unmatched` names the repos where `user.email` matches no commit,
+     * `noBase` the ones with no base branch. Git only, no network.
      */
-    'stacks.list': { output: { stacks: StackSummary[]; unmatched: string[] } }
+    'stacks.list': { output: { stacks: StackSummary[]; unmatched: string[]; noBase?: string[] } }
     /** A stack's PRs across every repo with its key, counted by state. Reads each repo's PR host. */
     'stacks.status': { input: Keyed; output: StackStatus }
     /** Reads the PRs of the focused workspace's `<key>_n` branches from its PR host. Read-only. */

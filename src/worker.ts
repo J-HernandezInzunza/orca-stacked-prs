@@ -282,7 +282,7 @@ async function refusedFor(orca: OrcaWorkerApi, key: string, mode: 'close-out' | 
  * it. A key only on origin is left out: origin has every teammate's stacks. Git only, so the list shows
  * at once.
  */
-async function listStacks(orca: OrcaWorkerApi): Promise<{ stacks: StackSummary[]; unmatched: string[] }> {
+async function listStacks(orca: OrcaWorkerApi): Promise<{ stacks: StackSummary[]; unmatched: string[]; noBase: string[] }> {
   const folder = await focusedFolder(orca)
   const repos = await localRepos(orca, 'path' in folder ? folder.path : null)
   type Found = { repos: Set<string>; branches: Map<string, number>; lastCommitAt: number | null; perRepo: Map<string, RepoSummary> }
@@ -330,6 +330,7 @@ async function listStacks(orca: OrcaWorkerApi): Promise<{ stacks: StackSummary[]
   const alsoMine = await otherEmails(orca)
   const authors = new Map<string, StackAuthors | null>()
   const unmatched: string[] = []
+  const noBase: string[] = []
   const counts = await Promise.all(
     scanned.map(async ({ repo, refs, defaultRef, defaultTip }) => {
       const ours = refs.filter((r) => listedKeys.has(r.key))
@@ -338,7 +339,7 @@ async function listStacks(orca: OrcaWorkerApi): Promise<{ stacks: StackSummary[]
     })
   )
   for (const { repo, ours, counted, defaultRef } of counts) {
-    if (defaultRef && ours.length > 0 && !counted) unmatched.push(repo.name)
+    if (ours.length > 0 && !counted) (defaultRef ? unmatched : noBase).push(repo.name)
     for (const [key, found] of counted ?? []) authors.set(key, mergeAuthors(authors.get(key) ?? null, found))
   }
 
@@ -354,7 +355,7 @@ async function listStacks(orca: OrcaWorkerApi): Promise<{ stacks: StackSummary[]
       perRepo: [...found.perRepo.values()]
     }))
     .sort((a, b) => a.key.localeCompare(b.key))
-  return { stacks, unmatched }
+  return { stacks, unmatched, noBase }
 }
 
 /**

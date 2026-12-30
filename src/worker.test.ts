@@ -384,7 +384,7 @@ function commitAs(author: string, name: string) {
 }
 const DANA = 'Dana Reyes <dana@example.com>'
 
-async function listed(settings: Record<string, string> = {}): Promise<{ stacks: { key: string; authors: unknown }[]; unmatched: string[] }> {
+async function listed(settings: Record<string, string> = {}): Promise<{ stacks: { key: string; authors: unknown }[]; unmatched: string[]; noBase?: string[] }> {
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
     settings,
@@ -395,9 +395,9 @@ async function listed(settings: Record<string, string> = {}): Promise<{ stacks: 
     }
   })
   const worker = await mountWorker(main, { host })
-  const { stacks, unmatched } = await worker.request('stacks.list')
+  const { stacks, unmatched, noBase } = await worker.request('stacks.list')
   await worker.deactivate()
-  return { stacks: stacks.map(({ key, authors }) => ({ key, authors })), unmatched }
+  return { stacks: stacks.map(({ key, authors }) => ({ key, authors })), unmatched, noBase }
 }
 
 test("stacks.list counts each stack's commits off the default branch by author, yours by user.email", async () => {
@@ -541,7 +541,8 @@ test("with no base, whose a stack is can't be told, so Close out and Forget refu
   f.git('config', 'stacked-prs.base', 'devleop')
   const tip = f.git('rev-parse', 'DANA-1_1')
 
-  assert.deepEqual((await listed()).unmatched, [], "the base is what's missing, not your email")
+  const { unmatched, noBase } = await listed()
+  assert.deepEqual([unmatched, noBase], [[], ['back']], "the base is what's missing, not your email")
 
   const worker = await workerWith()
   for (const mode of [undefined, 'forget'] as const) {

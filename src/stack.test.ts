@@ -93,8 +93,10 @@ test("the base is origin's own default branch when it has no develop, main or ma
 
 test('an origin/HEAD never outranks develop, main or master: a clone keeps the one it was made with', async () => {
   f = makeFixture('master')
-  originHead('master')
+  alsoOnOrigin('trunk')
+  originHead('trunk')
   assert.equal(await resolveBase(runGit, f.repo), 'master')
+  originHead('master')
   alsoOnOrigin('main')
   assert.equal(await resolveBase(runGit, f.repo), 'main', 'renamed from master, which origin kept')
   alsoOnOrigin('develop')
