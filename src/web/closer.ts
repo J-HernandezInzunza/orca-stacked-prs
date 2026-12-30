@@ -12,6 +12,8 @@ export type Plan = Extract<CloseOutPlan, { kind: 'plan' }>
 export type Closing = {
   key: string
   repo: string
+  /** Forget: takes a stack that isn't yours off this machine, and never touches origin. */
+  mode?: 'forget'
   /** What the check is doing now, in the worker's words. */
   doing: string | null
   /** When the check on its way began, or null. */
@@ -29,9 +31,9 @@ export type Closing = {
 }
 
 export type CloserDeps = {
-  check(key: string): Promise<CloseOutCheck>
+  check(input: { key: string; mode?: 'forget' }): Promise<CloseOutCheck>
   complete(input: { key: string; path: string }): Promise<CliResult>
-  release(input: { key: string; repo: string; path: string; how: 'detach' | 'remove' }): Promise<CliResult>
+  release(input: { key: string; repo: string; path: string; how: 'detach' | 'remove'; mode?: 'forget' }): Promise<CliResult>
   remove(copy: DeleteCopy): Promise<DeleteResult>
   /** Stops reading the stack while its branches go; what it returns reads it again. */
   hold(): () => Promise<void>
@@ -72,7 +74,7 @@ export function createCloser(deps: CloserDeps) {
     const mine = ++latest
     change({ since: Date.now(), doing: null, problem: null, result: null })
     try {
-      const answer = await deps.check(closing.key)
+      const answer = await deps.check({ key: closing.key, ...modeOf(closing) })
       if (mine !== latest) return false
       const reason = whyNot(answer.view)
       if (closing.run && reason) change({ since: null, doing: null, result: halted(reason.title, reason.text) })
@@ -86,8 +88,9 @@ export function createCloser(deps: CloserDeps) {
     }
   }
 
-  function tasksOf(plan: Plan, { run, optIn, remove }: Closing & { run: CloseOutRun }): Task[] {
+  function tasksOf(plan: Plan, { run, optIn, remove, mode }: Closing & { run: CloseOutRun }): Task[] {
     const { key } = plan
+    const as = modeOf({ mode })
     return [
       ...plan.workspaces
         .filter((workspace) => workspace.action === 'complete')
@@ -98,7 +101,7 @@ export function createCloser(deps: CloserDeps) {
           const { repo, path, branch } = release
           const isRemoved = removes(release, remove)
           const work = async () => {
-            const result = await deps.release({ key, repo, path, how: isRemoved ? 'remove' : 'detach' })
+            const result = await deps.release({ key, repo, path, how: isRemoved ? 'remove' : 'detach', ...as })
             if (result.ok && isRemoved) run.removed.push(releaseKey(release))
             return result
           }
@@ -110,7 +113,7 @@ export function createCloser(deps: CloserDeps) {
           const isOptedIn = !!optIn[optKey(branch)]
           if (!willDelete(copy, isOptedIn) || !('tip' in copy)) return []
           const { tip } = copy
-          const work = () => deps.remove({ key, repo: branch.repo, branch: branch.branch, side, tip, optIn: isOptedIn })
+          const work = () => deps.remove({ key, repo: branch.repo, branch: branch.branch, side, tip, optIn: isOptedIn, ...as })
           return [{ rows: run.copies, key: copyKey(branch, side), repo: branch.repo, what: `${branch.branch} (${side}) wasn't deleted`, work }]
         })
       )
@@ -158,7 +161,7 @@ export function createCloser(deps: CloserDeps) {
       const problem = await attempt(run, task)
       if (problem === null) continue
       run.status = 'stopped'
-      change({ run: { ...run }, result: halted('Close out stopped', `${sentence(`${task.what}: ${problem}`)} Everything before it is done.`) })
+      change({ run: { ...run }, result: halted(stopped(closing), `${sentence(`${task.what}: ${problem}`)} Everything before it is done.`) })
       void letGo()
       return
     }
@@ -179,7 +182,7 @@ export function createCloser(deps: CloserDeps) {
     const { optIn } = closing
     const run: CloseOutRun = { ...closing.run, copies: { ...closing.run.copies }, restores: [...closing.run.restores] }
     change({ result: null })
-    const input: DeleteCopy = { key: plan.key, repo: branch.repo, branch: branch.branch, side: 'local', tip: local.tip, optIn: false, anyway: true }
+    const input: DeleteCopy = { key: plan.key, repo: branch.repo, branch: branch.branch, side: 'local', tip: local.tip, optIn: false, anyway: true, ...modeOf(closing) }
     const problem = await attempt(run, { rows: run.copies, key: copyKey(branch, 'local'), repo: branch.repo, what: '', work: () => deps.remove(input) })
     if (closedOutCompletely(plan, run, optIn)) deps.forgetClaim(plan.key)
     if (problem && mine === latest) change({ result: { tone: 'danger', title: `${branch.branch} wasn't deleted`, lines: [sentence(problem)], choices: [] } })
@@ -196,15 +199,15 @@ export function createCloser(deps: CloserDeps) {
     now: () => closing,
     isRunning,
     /** Opens the page for a stack and checks it. One that's still running is shown as it stands. */
-    open({ key, repo }: { key: string; repo: string }): void {
+    open({ key, repo, mode }: { key: string; repo: string; mode?: 'forget' }): void {
       if (isRunning()) return
-      closing = { key, repo, doing: null, since: null, check: null, problem: null, run: null, optIn: {}, remove: false, result: null }
+      closing = { key, repo, ...modeOf({ mode }), doing: null, since: null, check: null, problem: null, run: null, optIn: {}, remove: false, result: null }
       void check()
     },
     /** Shows a run that the panel was closed on. The row it was on may or may not have finished, so that's checked again. */
     resume(left: Closing): void {
       const wasRunning = left.run?.status === 'running'
-      const result = wasRunning ? halted('Close out stopped', 'The panel was closed. Everything marked done is done.') : left.result
+      const result = wasRunning ? halted(stopped(left), 'The panel was closed. Everything marked done is done.') : left.result
       const over = (rows: Record<string, RowRun>) => Object.fromEntries(Object.entries(rows).filter(([, row]) => row !== 'running'))
       const run = left.run && {
         ...left.run,
@@ -293,6 +296,8 @@ function onTheWay(plan: Plan | null, run: CloseOutRun): CloseOutRun['restores'] 
   )
 }
 
+const modeOf = ({ mode }: Pick<Closing, 'mode'>) => (mode ? { mode } : {})
+const stopped = ({ mode }: Pick<Closing, 'mode'>) => (mode ? 'Forget stopped' : 'Close out stopped')
 const halted = (title: string, line: string): Result => ({ tone: 'danger', title, lines: [line], choices: [{ does: 'carry-on', label: 'Check again and carry on' }] })
 const sentence = (text: string) => text.replace(/\.?$/, '.')
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))

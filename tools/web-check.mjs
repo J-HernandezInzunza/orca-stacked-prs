@@ -17,7 +17,7 @@ const SLOW = 'wait=1200,2500,2500'
  * aside slides on purpose, so that's kept apart, by branch: its steps, and what's in the card is measured from the card.
  */
 function watch() {
-  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, #accounts h2, #accounts input, #accounts label, #accounts button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
+  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, #accounts h2, #accounts input, #accounts label, #accounts button, #owner, #owner h2, #owner button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
   const places = new WeakMap()
   const watched = { shift: 0, shifted: [], moved: {}, slides: {}, biggestStep: 0, animations: 0 }
   const asides = new Map()
@@ -433,6 +433,29 @@ const CASES = {
     await until(() => p.js(`${MARKS} === 'done,done,done,done'`), 'the branch to go')
     await p.settle()
   },
+  'A shared stack, claimed and taken back': async (p) => {
+    await p.open(`${FINISHED}&twists=shared&${SLOW}`)
+    await p.settle()
+    await p.expect(`document.querySelector('[data-action="close-out"]').ariaDisabled === 'true'`, 'Close out to wait for its owner')
+    await p.js(`document.querySelector('#owner button').focus(); document.querySelector('[data-does="mine"]').click()`)
+    await sleep(300)
+    await p.expect(`document.querySelector('[data-action="close-out"]').ariaDisabled === null && document.activeElement.dataset.does === 'undo'`, 'Close out to be ready, and the focus on Undo')
+    await p.js(`document.querySelector('[data-does="undo"]').click()`)
+    await sleep(300)
+    await p.js(`document.querySelector('[data-does="not-mine"]').click()`)
+    await sleep(300)
+    await p.expect(`document.querySelector('[data-does="forget"]').checkVisibility()`, 'a way to forget it')
+  },
+  "Someone else's stack, forgotten": async (p) => {
+    await p.open(`${FINISHED}&twists=theirs`)
+    await p.settle()
+    await p.js(`document.querySelector('[data-does="forget"]').click()`)
+    await p.settle()
+    await p.expect(`${MARKS} === 'waiting,waiting,waiting' && document.querySelector('#subtitle').textContent.startsWith('Forget')`, 'what it will do, without the workspaces')
+    await p.press('run')
+    await p.settle()
+    await p.expect(`${MARKS} === 'done,done,done'`, 'all of it done')
+  },
   'Bitbucket connected from the warning, and back': async (p) => {
     await p.open(`${STACK}&twists=signed-out`)
     await p.settle()
@@ -521,6 +544,7 @@ const SHOTS = {
   'all-failed': ['fail=stack.get', (p) => p.settle()],
   'long-names': ['twists=long-names', (p) => p.settle()],
   list: ['stack=none', (p) => p.settle()],
+  shared: ['twists=shared', (p) => p.settle()],
   accounts: ['twists=signed-out', (p) => p.settle().then(() => p.js(`document.querySelector('#why').click()`)).then(() => p.settle())],
   'accounts-connected': ['stack=none', (p) => p.settle().then(() => p.js(`document.querySelector('#settings').click()`)).then(() => p.settle())],
   'close-out': [`${FINISHED}&twists=one-kept`, (p) => p.settle().then(() => p.press('close-out')).then(() => p.settle())],

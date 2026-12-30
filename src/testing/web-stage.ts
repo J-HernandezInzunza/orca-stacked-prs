@@ -7,7 +7,7 @@ import { showcase } from './showcase'
 
 type Request = 'bitbucket.status' | 'bitbucket.connect' | 'bitbucket.disconnect' | 'closeout.check' | 'closeout.complete' | 'closeout.release' | 'closeout.delete' | 'git.mark' | 'stacks.list' | 'stacks.status' | 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
 /** What happened to the stack since: it's done to the answers, so git and the PRs agree. */
-type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'on-the-lowest' | 'APP-57-merged' | 'one-declined' | 'one-kept'
+type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'theirs' | 'on-the-lowest' | 'APP-57-merged' | 'one-declined' | 'one-kept'
 
 /** Orca's own neutral colors. */
 const THEMES = {
@@ -122,6 +122,7 @@ async function act(name: keyof typeof ACTIONS): Promise<unknown> {
 
 /** APP-38 closed out: a workspace, and two merged branches in one repo. */
 async function closeOut(name: Request, input: DeleteCopy): Promise<unknown> {
+  const isForget = input.mode === 'forget'
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
   if (name !== 'closeout.check') {
     await wait(stage.wait[name])
@@ -141,11 +142,11 @@ async function closeOut(name: Request, input: DeleteCopy): Promise<unknown> {
   const declined = stage.twists.has('one-declined')
   const local = stage.twists.has('one-kept') ? { action: 'keep', reason: 'not-in-pr', commits: 2, tip: '8d07b4e' } : declined ? { action: 'opt-in', tip: '8d07b4e' } : gone
   const branches = [
-    { repo: 'dashboard', branch: 'APP-38_1', pr: pr(71, 'MERGED'), local: gone, origin: gone },
-    { repo: 'dashboard', branch: 'APP-38_2', pr: pr(74, declined ? 'DECLINED' : 'MERGED'), local, origin: { action: 'gone' } }
+    { repo: 'dashboard', branch: 'APP-38_1', pr: pr(71, 'MERGED'), local: gone, origin: isForget ? { action: 'skip' } : gone },
+    { repo: 'dashboard', branch: 'APP-38_2', pr: pr(74, declined ? 'DECLINED' : 'MERGED'), local, origin: { action: isForget ? 'skip' : 'gone' } }
   ]
   const releases = [{ repo: 'dashboard', branch: 'APP-38_2', path: at.path, main: false, action: 'release', to: 'origin/develop' }]
-  return { view: { kind: 'plan', key: 'APP-38', workspaces: [{ ...at, action: 'complete' }], releases, branches }, steps: steps.map((step) => ({ ...step, state: 'done' })), cli: true }
+  return { view: { kind: 'plan', key: 'APP-38', workspaces: isForget ? [] : [{ ...at, action: 'complete' }], releases, branches, ...(isForget && { mode: 'forget' }) }, steps: steps.map((step) => ({ ...step, state: 'done' })), cli: true }
 }
 
 const LONG = 'APP-51-move-checkout-to-the-new-tax-service'
@@ -162,6 +163,7 @@ function twisted(name: Request, answer: any): unknown {
     if (twists.has('restacked')) Object.assign(top, { behind: 0, needsPush: !twists.has('pushed') })
     if (twists.has('middle-behind')) answer.entries.forEach((entry: { behind: number }, i: number) => (entry.behind = i === 1 ? 1 : 0))
     if (twists.has('shared')) answer.authors = { mine: 4, others: [{ name: 'Dana Reyes', commits: 2 }] }
+    if (twists.has('theirs')) answer.authors = { mine: 0, others: [{ name: 'Dana Reyes', commits: 6 }] }
     if (twists.has('fourteen-branches')) {
       const [bottom, next] = answer.entries
       const more = Array.from({ length: 13 }, (_, i) => ({ ...next, position: i + 2, branch: `${answer.key}_${i + 2}`, parent: `${answer.key}_${i + 1}` }))

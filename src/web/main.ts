@@ -37,7 +37,15 @@ let loaded: Loaded = NOTHING
 let reason: string | null = null
 
 const workspace = () => loaded.workspace ?? null
-const readClaims = async () => ((await orca.storage.get('claims')) as Claims | undefined) ?? {}
+/** What was said about shared stacks. Today's panel keeps them in the same place, so they're read each time a stack is. */
+let claims: Claims = {}
+const readClaims = async () => (claims = ((await orca.storage.get('claims')) as Claims | undefined) ?? {})
+async function setClaim(key: string, claim: Claims[string] | null): Promise<void> {
+  const { [key]: _, ...others } = await readClaims()
+  claims = claim ? { ...others, [key]: claim } : others
+  draw()
+  await orca.storage.set('claims', claims)
+}
 
 function isListing(): boolean {
   if (at !== HERE) return at === LIST
@@ -50,7 +58,7 @@ function page(): Page {
   if (at === ACCOUNTS) return accountsPageOf(accounts.now(), Date.now())
   if (at === CLOSING && closing) return closingPageOf(closing, Date.now())
   if (isListing()) return listPageOf(lister.now(), Date.now(), { reason: at === HERE ? reason : null, current: currentStack() })
-  return pageOf(loaded, Date.now(), runner.activityIn(workspace()))
+  return pageOf(loaded, Date.now(), runner.activityIn(workspace()), claims)
 }
 
 /** The focused workspace's stack, or null without one. Undefined until it's read: Orca's own list can be behind git. */
@@ -91,9 +99,10 @@ function showAccounts(): void {
   go(ACCOUNTS)
 }
 
-function closeOut({ key, repo }: Stack): void {
+function closeOut({ key, repo }: Stack, mode?: 'forget'): void {
+  if (runner.activityIn(workspace()).running) return
   beforeClosing = at
-  closer.open({ key, repo })
+  closer.open({ key, repo, mode })
   at = CLOSING
   draw()
 }
@@ -121,15 +130,12 @@ const runner = createRunner({
 })
 
 const closer = createCloser({
-  check: (key) => orca.plugin.request('closeout.check', { key }, LONGEST),
+  check: (input) => orca.plugin.request('closeout.check', input, LONGEST),
   complete: (input) => orca.plugin.request('closeout.complete', input, LONGEST),
   release: (input) => orca.plugin.request('closeout.release', input, LONGEST),
   remove: (copy) => orca.plugin.request('closeout.delete', copy, LONGEST),
   hold: () => loader.hold(workspace()),
-  forgetClaim: async (key) => {
-    const { [key]: _, ...claims } = await readClaims()
-    await orca.storage.set('claims', claims)
-  },
+  forgetClaim: (key) => void setClaim(key, null),
   remember: memory.rememberClosing,
   show: () => draw()
 })
@@ -173,6 +179,7 @@ const view = createView({
     else if (shown === CLOSING || choice.does === 'carry-on' || choice.does === 'delete-anyway') closer.choose(choice)
     else withStack((stack) => runner.start(workspace(), stack, choice))
   },
+  own: (step) => withStack((stack) => (step === 'forget' ? closeOut(stack, 'forget') : setClaim(stack.key, step === 'undo' ? null : step))),
   tick: (id, isOn) => (id === REMOVE ? closer.setRemove(isOn) : closer.tick(id, isOn)),
   press: (id) => closer.askAnyway(id),
   showAccounts,
@@ -199,6 +206,7 @@ const loader = createLoader({
   show(next) {
     const isNewer = next.viewReadAt !== loaded.viewReadAt
     loaded = next
+    if (isNewer) void readClaims().then(draw)
     if (loaded.view) reason = loaded.view.kind === 'stack' ? null : whyNoStack(loaded.view)
     draw()
     // Git changed, so the list may have too.

@@ -187,6 +187,15 @@ main { margin-top: 6px; }
 #stacks .row > .open svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: rotate var(--quick); }
 #stacks .row > .open[aria-expanded="true"] svg { rotate: 90deg; }
 
+/* Whose a stack is, when it isn't only yours. */
+#owner { margin-top: 4px; padding: 10px 12px 12px; border: 1px dashed var(--line); border-radius: 9px; }
+#owner h2 { font-size: 13px; font-weight: 600; line-height: 20px; }
+#owner p { min-height: 36px; color: var(--neutral); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+#owner div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+#owner button { min-height: 28px; padding: 3px 12px; border: 1px solid var(--line); border-radius: 7px; background: none; font-weight: 500; cursor: pointer; }
+#owner button:hover { background: var(--orca-accent, light-dark(#eee, #333)); }
+#owner button.is-risky { border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--danger); }
+
 /* The close-out page. Room is kept for the longest summary, so what's under it stays put when a tick changes the words. */
 #closing-summary { height: 60px; margin-bottom: 8px; overflow: hidden; line-height: 20px; }
 :is(#closing, #accounts) h2 { padding-top: 6px; font-size: 13px; font-weight: 600; line-height: 20px; }
