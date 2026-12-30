@@ -181,7 +181,8 @@ test('a panel closed on a run comes back with what was done and how to undo it, 
   const { closer, calls } = start()
   closer.resume(first.kept.now)
   const { run, result } = closer.now()!
-  assert.deepEqual([run?.status, run?.restores.length, result?.choices[0].does], ['stopped', 1, 'carry-on'])
+  assert.deepEqual([run?.status, run?.restores.length, result?.choices[0].does], ['stopped', 2, 'carry-on'], 'with the command for the delete it was on, which may have gone through')
+  assert.deepEqual(run?.copies, { 'dashboard:APP-38_1:local': 'done' }, 'nothing is shown as running any more')
   closer.run()
   await settled(closer)
   assert.deepEqual(calls.filter((call) => call.startsWith('delete')), ['delete APP-38_2 local'])
