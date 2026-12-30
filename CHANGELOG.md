@@ -1,11 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - A new icon, with a lighter case that stands out on dark backgrounds.
 - The Atlassian page's token field is labelled **Bitbucket API token**, since that is the token it takes.
 - A merged branch's badge names the repo's own default branch (**in main**), instead of always saying **in develop**.
-- The listing says **update from base**, since the button names whichever of `develop`, `main` or `master` the repo uses.
+- The listing says **update from base**, since the button names the repo's own base.
+- A repo whose default branch has another name, such as `trunk`, now has a base: when origin has no `develop`, `main` or `master`, it's origin's default branch.
+- `git config stacked-prs.base <branch>` names a repo's base when that pick is wrong.
+- Close out and Forget refuse in a repo with no base branch, since whose the stack is can't be told there.
+- Close out and Forget check again whose the stack is before they mark, move or remove each workspace, as they already did before deleting a branch.
 
 ## 0.3.0
 

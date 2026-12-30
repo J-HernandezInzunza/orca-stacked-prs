@@ -153,9 +153,10 @@ declare module 'orca' {
     'stack.get': { input: Partial<Keyed>; output: StackView }
     /**
      * Every stack with a local branch or an Orca workspace, across Orca's local git repos, with who wrote
-     * it; `unmatched` names the repos where `user.email` matches no commit. Git only, no network.
+     * it; `unmatched` names the repos where `user.email` matches no commit,
+     * `noBase` the ones with no base branch. Git only, no network.
      */
-    'stacks.list': { output: { stacks: StackSummary[]; unmatched: string[] } }
+    'stacks.list': { output: { stacks: StackSummary[]; unmatched: string[]; noBase?: string[] } }
     /** A stack's PRs across every repo with its key, counted by state. Reads each repo's PR host. */
     'stacks.status': { input: Keyed; output: StackStatus }
     /** Reads the PRs of the focused workspace's `<key>_n` branches from its PR host. Read-only. */
@@ -166,14 +167,15 @@ declare module 'orca' {
     'closeout.check': { input: Keyed & { mode?: 'forget' }; output: CloseOutCheck }
     /** Answers after `ms` (capped at 5 s): the panel's pause, since its own timers run late. */
     'pace.wait': { input: { ms: number }; output: null }
-    /** Marks one workspace on the focused stack's key Completed on Orca's board, through the orca CLI. */
+    /** Marks one workspace on the focused stack's key Completed on Orca's board, through the orca CLI. Refuses a stack that isn't yours. */
     'closeout.complete': { input: Keyed & { path: string }; output: CliResult }
     /**
      * Moves one checkout off its stack branch so it can be deleted: the main folder switches to the
      * default branch; a workspace is detached at origin's, or with `remove` removed through the orca CLI
-     * after its archive script. Re-checks first; refuses one that isn't clean.
+     * after its archive script. Re-checks first; refuses one that isn't clean, and a stack that isn't
+     * `mode`'s to run on: yours for Close out, someone else's for Forget.
      */
-    'closeout.release': { input: Keyed & { repo: string; path: string; how: 'detach' | 'remove' }; output: CliResult }
+    'closeout.release': { input: Keyed & { repo: string; path: string; how: 'detach' | 'remove'; mode?: 'forget' }; output: CliResult }
     /** Deletes one copy of a branch, after re-checking it as Close out would; returns how to restore it. */
     'closeout.delete': { input: DeleteCopy; output: DeleteResult }
     /** Re-chains each branch onto the one below (git only; nothing is pushed), in a worktree with one of them checked out. */

@@ -186,7 +186,7 @@ const counted = (counts: Partial<Omit<Extract<StackStatus, { kind: 'ok' }>, 'kin
 })
 
 /** The panel with the focus on `focused` and the stacks list answering `stacks`; records each stack.get's key. */
-async function showList(focused: StackView, stacks: StackSummary[], statuses: Record<string, StackStatus> = {}, unmatched: string[] = []) {
+async function showList(focused: StackView, stacks: StackSummary[], statuses: Record<string, StackStatus> = {}, unmatched: string[] = [], noBase: string[] = []) {
   const reads: (string | null)[] = []
   const host = mockHost({
     capabilities: ['workspace:read', 'storage:own'],
@@ -198,7 +198,7 @@ async function showList(focused: StackView, stacks: StackSummary[], statuses: Re
         return { ...stack([entry(1), entry(2)]), key: input.key, current: null }
       },
       'prs.get': () => noPrs,
-      'stacks.list': () => ({ stacks, unmatched }),
+      'stacks.list': () => ({ stacks, unmatched, noBase }),
       'stacks.status': ({ key }: { key: string }) => statuses[key] ?? counted({ open: 1 })
     }
   })
@@ -279,6 +279,13 @@ test("stacks that aren't yours list after yours: Shared, then Not mine, saying w
 test("the list says when user.email matches no commit in a repo, so its stacks aren't sorted by owner", async () => {
   const { view } = await showList({ kind: 'standalone', branch: 'develop' }, [summary('A-1', { authors: null })], {}, ['api'])
   assert.ok(view.find({ type: 'Text', text: /Your git email \(user\.email\) matches no commit in api, so its stacks aren't sorted by who wrote them\. Add your other emails in Settings, under Stacked PRs\./ }))
+  await view.unmount()
+})
+
+test('the list says when a repo has no base branch, and how to set it', async () => {
+  const { view } = await showList({ kind: 'standalone', branch: 'develop' }, [summary('A-1', { authors: null })], {}, [], ['api'])
+  assert.ok(view.find({ type: 'Text', text: /No base branch found on origin for api, so its stacks aren't sorted by who wrote them\. Set it in the repo: git config stacked-prs\.base <branch>/ }))
+  assert.ok(!view.find({ type: 'Text', text: /Your git email/ }))
   await view.unmount()
 })
 
@@ -2933,7 +2940,7 @@ test("Forget on this machine: offered on a stack that isn't yours, removes its w
   assert.deepEqual(
     sent.slice(1).map((s) => s.input),
     [
-      { key: 'PROJ-1', repo: 'back', path: '/wt/1', how: 'remove' },
+      { key: 'PROJ-1', repo: 'back', path: '/wt/1', how: 'remove', mode: 'forget' },
       { key: 'PROJ-1', repo: 'back', branch: 'PROJ-1_1', side: 'local', tip: 'a', optIn: false, mode: 'forget' }
     ]
   )

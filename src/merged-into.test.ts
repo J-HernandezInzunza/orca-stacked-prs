@@ -42,6 +42,19 @@ test('Push sends nothing while a branch is merged into its parent, overwrite or 
   assert.ok(!onOrigin('PROJ-1_2'), 'the merged branch is not re-created')
 })
 
+test('with no base, the fixes refuse and change nothing, here or on origin', async () => {
+  mergedIntoParent()
+  f.git('config', 'stacked-prs.base', 'devleop')
+  const refs = () => f.git('for-each-ref', '--format=%(refname) %(objectname)')
+  const before = [refs(), f.git('ls-remote', 'origin')]
+  const fixes: (typeof foldMerge)[] = [keepMerge, undoMerge, foldMerge, takeOrigin]
+  for (const fix of fixes) {
+    const result = await fix(runGit, f.repo, 'PROJ-1_2', null)
+    assert.match(result.ok ? 'ran' : result.message, /^No base branch found on origin\./, fix.name)
+  }
+  assert.deepEqual([refs(), f.git('ls-remote', 'origin')], before)
+})
+
 test('Update and Restack say the branch was merged into its parent, not that it was squash-merged', async () => {
   mergedIntoParent()
   const merged: PrInfo = { id: 2, url: 'u', title: 't', state: 'MERGED', draft: false, destination: 'PROJ-1_1', sourceCommit: null, host: 'Bitbucket' as const }

@@ -51,7 +51,7 @@ import {
   type StepNumber
 } from './closeout-view'
 import { jiraTeam } from './jira'
-import { parseStackBranch } from './names'
+import { parseStackBranch, SET_BASE } from './names'
 import type { CliResult } from './orca-cli'
 import { KNOWN_HOSTS } from './pr-host'
 import type { BitbucketStatus, CheckStep, CloseOutCheck, Fix, PrsView, RetargetResult, StackStatus, StackSummary, StackView } from './protocol'
@@ -75,6 +75,7 @@ const listing = atom(false)
 const stackList = atom<StackSummary[] | null>(null)
 /** Repos where your user.email matches no commit, so their stacks aren't sorted by who wrote them. */
 const unmatchedRepos = atom<string[]>([])
+const noBaseRepos = atom<string[]>([])
 /** Whose each shared stack is, as the person said: kept in storage, so it outlasts the panel. */
 const claims = atom<Claims>('claims', {}, { persist: 'storage' })
 
@@ -414,10 +415,11 @@ function readAlongsideFetch(): void {
 
 /** The list from git, without its PRs; null when a newer read took over. */
 async function readList(current: () => boolean): Promise<StackSummary[] | null> {
-  const { stacks, unmatched } = await plugin.request('stacks.list')
+  const { stacks, unmatched, noBase } = await plugin.request('stacks.list')
   if (!current()) return null
   set(stackList, stacks)
   set(unmatchedRepos, unmatched)
+  set(noBaseRepos, noBase ?? [])
   return stacks
 }
 
@@ -812,7 +814,13 @@ async function runCloseOut(): Promise<void> {
         repo: r.repo,
         request: async () => {
           const how = removes(r, state.remove) ? 'remove' : 'detach'
-          const result = await plugin.request('closeout.release', { key: plan.key, repo: r.repo, path: r.path, how })
+          const result = await plugin.request('closeout.release', {
+            key: plan.key,
+            repo: r.repo,
+            path: r.path,
+            how,
+            ...(plan.mode && { mode: plan.mode })
+          })
           if (result.ok && how === 'remove') removed.push(releaseKey(r))
           return result
         }
@@ -1146,7 +1154,7 @@ export default function Panel() {
   return (
     <PanelView
       current={read(view)}
-      list={read(listing) ? { stacks: read(stackList), statuses: read(statuses), placed: read(placed), olderOpen: read(olderOpen), unmatched: read(unmatchedRepos) } : null}
+      list={read(listing) ? { stacks: read(stackList), statuses: read(statuses), placed: read(placed), olderOpen: read(olderOpen), unmatched: read(unmatchedRepos), noBase: read(noBaseRepos) } : null}
       onToggleOlder={toggleOlder}
       onOpenStack={openStack}
       onShowList={showList}
@@ -1693,6 +1701,7 @@ export function PanelView({
     placed?: Record<string, StackStatus>
     olderOpen?: boolean
     unmatched?: string[]
+    noBase?: string[]
   } | null
   onOpenStack?: (key: string) => unknown
   onToggleOlder?: (open: boolean) => unknown
@@ -1731,6 +1740,7 @@ export function PanelView({
             placed={list.placed ?? list.statuses}
             olderOpen={!!list.olderOpen}
             unmatched={list.unmatched ?? []}
+            noBase={list.noBase ?? []}
             claims={actions.claims ?? {}}
             onOpen={onOpenStack}
             onToggleOlder={onToggleOlder}
@@ -2757,6 +2767,7 @@ function StackList({
   placed,
   olderOpen,
   unmatched,
+  noBase,
   claims,
   onOpen,
   onToggleOlder
@@ -2766,6 +2777,7 @@ function StackList({
   placed: Record<string, StackStatus>
   olderOpen: boolean
   unmatched: string[]
+  noBase: string[]
   claims: Claims
   onOpen?: (key: string) => unknown
   onToggleOlder?: (open: boolean) => unknown
@@ -2882,6 +2894,11 @@ function StackList({
           </Stack>
         </Collapsible>
       )}
+      {noBase.length > 0 && (
+        <Text size="xs" muted>
+          {`No base branch found on origin for ${noBase.join(', ')}, so its stacks aren't sorted by who wrote them. ${SET_BASE}`}
+        </Text>
+      )}
       {unmatched.length > 0 && (
         <Text size="xs" muted>
           {`Your git email (user.email) matches no commit in ${unmatched.join(', ')}, so its stacks aren't sorted by who wrote them. Add your other emails in Settings, under Stacked PRs.`}
@@ -2978,7 +2995,7 @@ function Body({
       <PrsStatus prs={prs} />
       {current.defaultBranch === null && (
         <Text size="xs" muted>
-          No develop, main or master on origin.
+          {`No base branch found on origin. ${SET_BASE}`}
         </Text>
       )}
     </Stack>
