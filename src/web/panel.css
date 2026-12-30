@@ -178,7 +178,7 @@ main { margin-top: 6px; }
 
 /* A narrow sidebar puts the pills under the branch, side by side. Their line is kept too. */
 @media (max-width: 299px) {
-  #actions button { padding: 0 4px; }
+  #actions button { padding: 0 2px; font-size: 12px; }
   #actions svg { display: none; }
   :root { --aside: 12px; }
   /* The ring says it; the words stay for screen readers. */
