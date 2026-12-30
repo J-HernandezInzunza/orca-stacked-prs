@@ -86,6 +86,8 @@ won't tell you.
 | `buttons.ts`, `runner.ts`, `result.ts` | which actions can run, running one, and what it left to say |
 | `memory.ts` | what each workspace last showed, for when the panel is reopened |
 
+Orca has no event for a branch switched, committed to or pushed outside the panel. So the page asks the worker for git's mark each second (`gitMark` in `src/stack.ts`, one cheap git command) and reads the stack when it's another one.
+
 In a plain browser, `src/testing/web-stage.ts` stands in for Orca and answers from the showcase's stacks.
 
 ## Listing images

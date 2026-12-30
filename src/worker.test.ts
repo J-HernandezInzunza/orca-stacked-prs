@@ -8,7 +8,7 @@ import { ghPr, makeFakeGh, type FakeGh } from './testing/fake-gh'
 import { changeOnOrigin, makeFixture, makeStack, mergeOnOrigin, type Fixture } from './testing/fixture'
 import { gatherRepo } from './closeout'
 import type { CheckStep } from './protocol'
-import { discoverStack, runGit } from './stack'
+import { discoverStack, gitMark, runGit } from './stack'
 import * as main from './worker'
 
 let f: Fixture
@@ -1857,4 +1857,46 @@ test("a workspace whose folder was deleted reads as missing, not as a repo probl
     'workspace.list': { workspaces: [row({ path: '/nowhere/gone' })], truncated: false }
   })
   assert.deepEqual(view, { kind: 'none', reason: 'missing' })
+})
+
+test("a workspace's mark changes with each branch switch, commit and push made outside the panel, and not by itself", async () => {
+  f = makeFixture()
+  makeStack(f, 'PROJ-1', 2)
+  makeStack(f, 'PROJ-2', 1)
+  f.git('switch', '-q', 'PROJ-1_2')
+  const host = mockHost({
+    capabilities: ['workspace:read', 'settings:own', 'storage:own'],
+    results: { 'workspace.readContext': context, 'workspace.list': { workspaces: [row()], truncated: false } }
+  })
+  const worker = await mountWorker(main, { host })
+  const mark = () => worker.request('git.mark', { workspaceId: 'ws-1' })
+  const marks = [await mark()]
+  assert.equal(await mark(), marks[0])
+  const steps = [() => f.git('switch', '-q', 'PROJ-2_1'), () => f.commit('more'), () => f.git('push', '-q', '--force', 'origin', 'PROJ-2_1'), () => f.git('switch', '-q', 'develop')]
+  for (const step of steps) {
+    step()
+    marks.push(await mark())
+  }
+  assert.equal(new Set(marks).size, 5)
+  assert.equal(host.callsOf('workspace.list').length, 1, 'the workspaces are listed once, not at every look')
+  await worker.deactivate()
+})
+
+test('halfway through a rebase there is no mark', async () => {
+  f = makeFixture()
+  makeStack(f, 'PROJ-1', 2)
+  const mark = () => gitMark(runGit, f.repo)
+  assert.ok(await mark())
+  f.git('switch', '-q', 'PROJ-1_1')
+  writeFileSync(join(f.repo, 'same'), 'one')
+  f.git('add', 'same')
+  f.git('commit', '-q', '-m', 'one')
+  f.git('switch', '-q', 'PROJ-1_2')
+  writeFileSync(join(f.repo, 'same'), 'two')
+  f.git('add', 'same')
+  f.git('commit', '-q', '-m', 'two')
+  assert.throws(() => f.git('rebase', 'PROJ-1_1'))
+  assert.equal(await mark(), null)
+  f.git('rebase', '--abort')
+  assert.ok(await mark())
 })

@@ -43,6 +43,8 @@ export type Remembered = Pick<Loaded, 'view' | 'viewReadAt' | 'prs' | 'prsReadAt
 export type Deps = {
   readStack(): Promise<StackView>
   readPrs(stack: Stack): Promise<PrsView>
+  /** Changes when git does; null when that can't be told right now. */
+  readMark(workspace: string): Promise<string | null>
   fetchOrigin(stack: Stack): Promise<{ ok: true } | { ok: false; message: string }>
   /** What a workspace last showed, so a reopened panel starts with it. */
   recall(workspace: string | null): Remembered | null
@@ -70,6 +72,11 @@ export function createLoader(deps: Deps) {
   let next: ReturnType<typeof setTimeout> | undefined
   /** Git changed during a check: read it once more after. */
   let again = false
+  /** Git's mark when it was last looked at, and whether a look is on its way. */
+  let lastMark: string | null = null
+  let isLooking = false
+  /** Each stack's PRs as last read, for when its branch is checked out again. */
+  const seen = new Map<string, Pick<Loaded, 'prs' | 'prsReadAt'>>()
   /** Workspaces whose origin was fetched since the page opened: the first look at each fetches. */
   const fetched = new Set<string | null>()
   /** Workspaces where an action is moving branches: read halfway, a stack would look broken. */
@@ -100,7 +107,8 @@ export function createLoader(deps: Deps) {
       const view = await deps.readStack()
       const viewReadAt = Date.now()
       // Another branch was checked out in the same workspace: the last stack's PRs aren't this one's.
-      return isSameStack(loaded.view, view) ? { view, viewReadAt } : { view, viewReadAt, prs: null, prsReadAt: null, problems: {} }
+      if (isSameStack(loaded.view, view)) return { view, viewReadAt }
+      return { view, viewReadAt, prs: null, prsReadAt: null, ...seen.get(nameOf(view)), problems: {} }
     })
 
   const readPrs = (mine: number, stack: Stack) =>
@@ -108,7 +116,9 @@ export function createLoader(deps: Deps) {
       const prs = await deps.readPrs(stack)
       if (prs.kind === 'unavailable') throw new Unread(prs)
       if (prs.kind === 'none') throw new Unread({ reason: 'failed' })
-      return { prs, prsReadAt: Date.now() }
+      const read = { prs, prsReadAt: Date.now() }
+      seen.set(nameOf(stack), read)
+      return read
     })
 
   async function readOrigin(mine: number, stack: Stack): Promise<void> {
@@ -127,12 +137,16 @@ export function createLoader(deps: Deps) {
     const mine = ++latest
     clearTimeout(next)
     change({ waitingFor: [], since: quiet ? null : Date.now() })
+    const before = loaded.view
     if (parts.includes('git')) await readGit(mine)
     gitIsIn()
     if (mine !== latest) return
     const stack = loaded.view
     if (stack?.kind === 'stack') {
-      const needsPrs = parts.includes('prs') || (loaded.prs === null && !loaded.problems.prs)
+      const isOther = !isSameStack(before, stack)
+      // A stack nobody has seen here yet does say it's being read.
+      if (isOther && loaded.since === null) change({ since: Date.now() })
+      const needsPrs = parts.includes('prs') || isOther || wasPushed(before, stack) || (loaded.prs === null && !loaded.problems.prs)
       const needsOrigin = parts.includes('origin') || !fetched.has(loaded.workspace ?? null)
       await Promise.all([needsPrs && readPrs(mine, stack), needsOrigin && readOrigin(mine, stack)])
     }
@@ -160,6 +174,9 @@ export function createLoader(deps: Deps) {
     if (building) next = setTimeout(() => void check(['prs'], true), timing.ciMs)
   }
 
+  /** Reading now would show branches halfway, or cut a fetch short that changes git itself. */
+  const isUnsettled = () => held.has(loaded.workspace ?? null) || loaded.waitingFor.includes('git') || loaded.waitingFor.includes('origin')
+
   return {
     /** Orca's focused workspace, or news about the same one (a terminal opened or closed). */
     focus(workspace: string | null): void {
@@ -170,8 +187,21 @@ export function createLoader(deps: Deps) {
       }
       again = false
       failures = 0
+      lastMark = null
       loaded = { ...NOTHING, workspace, ...deps.recall(workspace) }
       void check(['git', 'prs'])
+    },
+    /** Looks whether git changed outside the panel, like a branch switched in a terminal, and if so reads it. */
+    async look(): Promise<void> {
+      const { workspace } = loaded
+      if (isLooking || !workspace || isUnsettled()) return
+      isLooking = true
+      const mark = await deps.readMark(workspace).catch(() => null)
+      isLooking = false
+      if (mark === null || mark === lastMark || workspace !== loaded.workspace || isUnsettled()) return
+      lastMark = mark
+      // It takes over a check that was still waiting for the PRs, so those are read here.
+      void check(loaded.waitingFor.includes('prs') ? ['git', 'prs'] : ['git'], loaded.since === null)
     },
     refresh(): void {
       if (loaded.since !== null) return
@@ -199,6 +229,15 @@ export function createLoader(deps: Deps) {
       clearTimeout(next)
     }
   }
+}
+
+const nameOf = (view: StackView) => (view.kind === 'stack' ? `${view.key} ${view.repo}` : '')
+
+/** A branch reached origin since, so its PR may be new or building. */
+function wasPushed(before: StackView | null, { entries }: Stack): boolean {
+  if (before?.kind !== 'stack') return false
+  const wasOut = new Set(before.entries.filter((entry) => entry.needsPush || !entry.onOrigin).map((entry) => entry.branch))
+  return entries.some((entry) => wasOut.has(entry.branch) && entry.onOrigin && !entry.needsPush)
 }
 
 function isSameStack(a: StackView | null, b: StackView): boolean {

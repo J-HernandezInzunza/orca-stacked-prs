@@ -154,6 +154,29 @@ const CASES = {
     await p.js('stage.focus(null)')
     await p.settle()
   },
+  "A branch switched in a terminal": async (p) => {
+    await p.open(`${STACK}&${SLOW}`)
+    await p.settle()
+    await p.js(`document.querySelectorAll('.open')[1].focus()`)
+    // Only git knows: no event comes with it, and nothing is pressed.
+    for (const [stack, count] of [['APP-42', 3], ['APP-57', 3], ['APP-51', 4]]) {
+      await p.js(`stage.stack = '${stack}'`)
+      await until(() => p.js(`document.querySelector('#title').textContent === '${stack}'`), `${stack} to show by itself`)
+      await p.settle()
+      await p.expect(`document.querySelectorAll('#stack .row').length === ${count}`, `${stack}'s branches`)
+    }
+    await p.expect(`document.activeElement.closest('.row') !== null`, 'the focus to stay in the stack')
+  },
+  'Restacked in a terminal': async (p) => {
+    await p.open(STACK)
+    await p.settle()
+    await sleep(1500)
+    await p.restart()
+    await p.js(`stage.twists.add('restacked')`)
+    await until(() => p.js(`!document.querySelector('.is-off')`), 'the branch to be back on the stack')
+    await sleep(500)
+    await p.expectSlide('APP-51_3', -1)
+  },
   'Long names': async (p) => {
     await p.open(`${STACK}&twists=long-names&${SLOW}`)
     await p.settle()

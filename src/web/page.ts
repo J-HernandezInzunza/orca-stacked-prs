@@ -60,7 +60,8 @@ export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE): 
   const { view } = loaded
   const status = statusOf(loaded, now)
   const isBusy = loaded.since !== null
-  const { result } = activity
+  // What an action left to say is about its own stack, and so are the choices it offers.
+  const result = view?.kind === 'stack' && view.key === activity.key ? activity.result : null
   if (!view) {
     const problem = loaded.problems.git
     const title = problem ? 'Stacked PRs' : WAITING

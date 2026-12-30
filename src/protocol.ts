@@ -152,6 +152,11 @@ declare module 'orca' {
     /** Reads a stack from git: the key's, or without one the focused workspace's. Never fetches or changes anything. */
     'stack.get': { input: Partial<Keyed>; output: StackView }
     /**
+     * A mark that changes when git does in a workspace whose stack was read, or null when it can't be told yet (see
+     * gitMark). Orca has no event for a branch switched in a terminal, so the web panel compares marks.
+     */
+    'git.mark': { input: { workspaceId: string }; output: string | null }
+    /**
      * Every stack with a local branch or an Orca workspace, across Orca's local git repos, with who wrote
      * it; `unmatched` names the repos where `user.email` matches no commit,
      * `noBase` the ones with no base branch. Git only, no network.

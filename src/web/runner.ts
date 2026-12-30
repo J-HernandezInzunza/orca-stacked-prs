@@ -88,7 +88,7 @@ export function createRunner(deps: RunnerDeps) {
     /** The Push button: asks first when the branches aren't only yours. */
     async push(workspace: string | null, stack: Stack): Promise<void> {
       const authors = await deps.othersOn(stack)
-      if (authors) change(workspace, { result: askBeforePush(stack.key, authors) })
+      if (authors) change(workspace, { key: stack.key, result: askBeforePush(stack.key, authors) })
       else await start(workspace, stack, { does: 'push' })
     },
     /** A step of an action. The worker names only the branch, which says whose it is. */
