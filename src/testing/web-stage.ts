@@ -9,8 +9,8 @@ type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' 
 
 /** Orca's own neutral colors. */
 const THEMES = {
-  light: { background: '#fff', foreground: '#0a0a0a', muted: '#f5f5f5', 'muted-foreground': '#696969', accent: '#f5f5f5', border: '#e5e5e5', ring: '#a1a1a1' },
-  dark: { background: '#0a0a0a', foreground: '#f0f0f0', muted: '#262626', 'muted-foreground': '#acacac', accent: '#404040', border: 'rgb(255 255 255 / 0.07)', ring: '#737373' }
+  light: { background: '#fff', card: '#fff', foreground: '#0a0a0a', muted: '#f5f5f5', 'muted-foreground': '#696969', accent: '#f5f5f5', border: '#e5e5e5', ring: '#a1a1a1' },
+  dark: { background: '#0a0a0a', card: '#171717', foreground: '#f0f0f0', muted: '#262626', 'muted-foreground': '#acacac', accent: '#404040', border: 'rgb(255 255 255 / 0.07)', ring: '#737373' }
 }
 
 const address = new URLSearchParams(location.search)

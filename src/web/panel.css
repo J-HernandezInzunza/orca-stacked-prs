@@ -5,6 +5,8 @@
   --accent: light-dark(#7c3aed, #b197fc);
   --warning: light-dark(#9a6200, #e5a83b);
   --danger: light-dark(#cf222e, #ff7b72);
+  /* The sidebar around the page is the color of Orca's cards. */
+  --page: var(--orca-card, var(--orca-background, Canvas));
   --neutral: var(--orca-muted-foreground, light-dark(#666, #aaa));
   --line: var(--orca-border, light-dark(#ddd, #3a3a3a));
   /* One line in a row, and one pill: what a row's height is made of. */
@@ -16,7 +18,7 @@
 
 * { box-sizing: border-box; margin: 0; }
 html { scroll-padding-top: 100px; }
-body { max-width: 760px; padding: 0 12px 12px; background: var(--orca-background, Canvas); color: var(--orca-foreground, CanvasText); font: 13px/1.5 var(--orca-font-sans, system-ui, sans-serif); }
+body { max-width: 760px; padding: 0 12px 12px; background: var(--page); color: var(--orca-foreground, CanvasText); font: 13px/1.5 var(--orca-font-sans, system-ui, sans-serif); }
 button, a { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--orca-ring, Highlight); outline-offset: 1px; }
 [hidden] { display: none !important; }
@@ -65,7 +67,7 @@ main { margin-top: 6px; }
 .row::before { content: ""; position: absolute; inset: 0 auto 0 5px; width: 2px; background: var(--line); }
 .row:first-child::before { top: 22px; }
 .row.is-base::before { bottom: auto; height: 22px; }
-.dot { position: absolute; top: 17px; left: 1px; width: 10px; height: 10px; border: 2px solid var(--tone); border-radius: 50%; background: var(--orca-background, Canvas); transition: border-color var(--quick), background var(--quick); }
+.dot { position: absolute; top: 17px; left: 1px; width: 10px; height: 10px; border: 2px solid var(--tone); border-radius: 50%; background: var(--page); transition: border-color var(--quick), background var(--quick); }
 .row.is-current .dot { background: var(--tone); }
 
 /* A row's height never depends on what's been read: a name and a detail on the left, two pills on the right. */
