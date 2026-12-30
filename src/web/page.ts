@@ -123,15 +123,15 @@ function prTitle(pr: PrInfo | undefined, isRead: boolean): string {
 function statusOf(loaded: Loaded, now: number): Status {
   const { problems, view, viewReadAt, prs, prsReadAt, since } = loaded
   if (problems.git && view) {
-    return { tone: 'danger', text: `Couldn't read the stack. This is from ${ago(viewReadAt, now)}.`, reason: problems.git.message ?? null }
+    return { tone: 'danger', text: `Couldn't read the stack. Last read ${ago(viewReadAt, now)}.`, reason: problems.git.message ?? null }
   }
   if (problems.git) return { tone: 'neutral', text: since === null ? 'Trying again soon' : 'Trying again…', reason: null }
   if (problems.prs) {
-    const from = prs ? ` These are from ${ago(prsReadAt, now)}.` : ''
-    return { ...prProblem(problems.prs, from), reason: problems.prs.message ?? null }
+    const last = prs ? ` Last read ${ago(prsReadAt, now)}.` : ''
+    return { ...prProblem(problems.prs, last), reason: problems.prs.message ?? null }
   }
   if (problems.origin) {
-    return { tone: 'warning', text: "Couldn't fetch from origin. Branches are as of the last fetch.", reason: problems.origin.message ?? null }
+    return { tone: 'warning', text: "Couldn't fetch from origin.", reason: problems.origin.message ?? null }
   }
   const waited = since === null ? 0 : now - since
   if (waited >= SLOW_MS) return { tone: 'neutral', text: `Still waiting for ${slowest(loaded)}…`, reason: null }
@@ -139,12 +139,13 @@ function statusOf(loaded: Loaded, now: number): Status {
   return { tone: 'neutral', text: viewReadAt === null ? '' : `Checked ${ago(viewReadAt, now)}`, reason: null }
 }
 
-function prProblem({ reason, host }: Problem, from: string): Pick<Status, 'tone' | 'text'> {
-  if (reason === 'no-host') return { tone: 'neutral', text: `No PRs to read: origin isn't on ${KNOWN_HOSTS}.` }
-  if (reason === 'cli-missing') return { tone: 'warning', text: `Couldn't read PRs: the gh command isn't installed.${from}` }
-  if (reason === 'signed-out') return { tone: 'warning', text: `Couldn't read PRs: Bitbucket isn't connected.${from}` }
-  if (reason === 'rejected') return { tone: 'danger', text: `Couldn't read PRs: Bitbucket rejected the token.${from}` }
-  return { tone: 'warning', text: `Couldn't read PRs${host ? ` from ${host}` : ''}.${from}` }
+/** `last` is when the PRs on screen were read, if there are any. Short, so it fits the two lines a narrow sidebar has. */
+function prProblem({ reason, host }: Problem, last: string): Pick<Status, 'tone' | 'text'> {
+  if (reason === 'no-host') return { tone: 'neutral', text: `No PRs: origin isn't on ${KNOWN_HOSTS}.` }
+  if (reason === 'cli-missing') return { tone: 'warning', text: `No PRs without the gh command.${last}` }
+  if (reason === 'signed-out') return { tone: 'warning', text: `Bitbucket isn't connected.${last}` }
+  if (reason === 'rejected') return { tone: 'danger', text: `Bitbucket rejected the token.${last}` }
+  return { tone: 'warning', text: `Couldn't read PRs${host ? ` from ${host}` : ''}.${last}` }
 }
 
 function slowest({ waitingFor, prs }: Loaded): string {

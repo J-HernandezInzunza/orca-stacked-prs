@@ -97,6 +97,7 @@ const CASES = {
     await p.refresh(`stage.fail['prs.get'] = 'no network'`)
     await p.expect('document.querySelector("#status").dataset.tone === "warning"', 'a warning')
     await p.expect('document.querySelector(".pr").textContent === "PR #303 draft"', 'the last PRs to stay')
+    await p.expect('document.querySelector("#status-text").scrollHeight <= 32', 'the whole warning in two lines')
     await p.refresh('stage.fail = {}')
   },
   'PRs never read': async (p) => {

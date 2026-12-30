@@ -59,7 +59,7 @@ test("PRs that can't be read free their places, and the status says why", () => 
 
 test('old PRs that stay after a failure say how old they are', () => {
   const { status, body } = pageOf(loaded({ prsReadAt: NOW - 180_000, problems: { prs: { reason: 'failed' } } }), NOW)
-  assert.equal(status.text, "Couldn't read PRs. These are from 3m ago.")
+  assert.equal(status.text, "Couldn't read PRs. Last read 3m ago.")
   assert.equal(text((body as Row[])[0].pr), 'PR #303 draft')
 })
 
