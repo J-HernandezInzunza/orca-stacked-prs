@@ -18,6 +18,13 @@ test('each workspace gets back what it showed, and where it was left', () => {
   assert.deepEqual(memory.recallPlace('b'), { open: [], scroll: 0 })
 })
 
+test('it knows where the panel was, in the workspace it was in', () => {
+  const memory = createMemory(storage())
+  assert.equal(memory.recallAt(), null)
+  memory.rememberAt('a', 'list')
+  assert.deepEqual(memory.recallAt(), { workspace: 'a', at: 'list' })
+})
+
 test('it keeps the last 20 workspaces', () => {
   const memory = createMemory(storage())
   for (let i = 0; i < 25; i++) memory.remember(String(i), shown)

@@ -1,54 +1,60 @@
 // Puts a page on screen by changing only what's different. Elements stay as long as their branch does, so focus, the scroll
-// position and open rows survive every read, and what does move slides there.
+// position and open rows survive every read, and what does move slides there. The list of every stack is list-view.ts's.
 import type { Button, StackAction } from './buttons'
-import type { Result, Step } from './result'
+import { createListView } from './list-view'
 import { WAITING, type Notice, type Page, type Pill, type Row, type Slot } from './page'
+import { copyOf, fill, fillPill, find, isCalm, QUICK, setData, setOpen, still } from './parts'
+import type { Result, Step } from './result'
+import { arrowKeys, createRows } from './rows'
 
 export type Handlers = {
   refresh(): void
   openLink(url: string): void
   act(action: StackAction): void
   choose(step: Step): void
+  /** Goes to the list of every stack. */
+  showList(): void
+  openStack(stack: string, repo?: string): void
+  showOlder(isOpen: boolean): void
   /** A row was opened or closed. */
   toggled(open: string[]): void
 }
 
-const QUICK = 160
 /** How long the stand-ins take to show (panel.css): an answer before that has nothing to replace. */
 const UNSEEN = 150
 const PUT_AWAY: Step = { does: 'dismiss' }
 /** How many rows stand in for a stack that hasn't been read. */
 const STAND_INS = 3
 
-const find = <T extends Element>(selector: string, within: ParentNode = document) => within.querySelector<T>(selector)!
-
 export function createView(handlers: Handlers) {
   const title = find<HTMLElement>('#title')
   const subtitle = find<HTMLElement>('#subtitle')
   const refresh = find<HTMLButtonElement>('#refresh')
+  const home = find<HTMLButtonElement>('#home')
+  const branches = find<HTMLElement>('#branches')
+  const stacks = find<HTMLElement>('#stacks')
   const status = find<HTMLElement>('#status')
   const statusText = find<HTMLElement>('#status-text')
   const why = find<HTMLButtonElement>('#why')
   const reason = find<HTMLElement>('#reason')
   const stack = find<HTMLOListElement>('#stack')
   const notice = find<HTMLElement>('#notice')
-  const leaving = find<HTMLElement>('#leaving')
   const actions = find<HTMLElement>('#actions')
   const result = find<HTMLElement>('#result')
-  const template = find<HTMLTemplateElement>('#row')
-  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  const list = createListView({ open: handlers.openStack, showOlder: handlers.showOlder })
+  const rows = createRows(stack, { leaving: find('#leaving'), make: () => copyOf('#row'), focus: focusRow })
 
   let open = new Set<string>()
-  /** Nothing moves: the person asked for that, or the page is putting back what they last saw. */
-  let isStill = false
-  const isCalm = () => isStill || reducedMotion.matches
   /** The stack on screen; another one takes over its rows in place, by position. */
   let shown: Slot<string> = WAITING
+  let shownPlace: Page['place'] | null = null
+  /** Stand-ins are showing, since when. */
+  let isWaiting = true
   let waitingSince = performance.now()
   let shownResult: Result | null = null
-  const rowsShown = () => Array.from(stack.children) as HTMLElement[]
 
   refresh.onclick = handlers.refresh
+  home.onclick = handlers.showList
   find<HTMLButtonElement>('#retry').onclick = handlers.refresh
   why.onclick = () => setOpen(reason, why, why.ariaExpanded !== 'true')
   document.onclick = (event) => {
@@ -79,30 +85,11 @@ export function createView(handlers: Handlers) {
     setOpen(find('.more', row), button, open.has(key))
     handlers.toggled([...open])
   }
-  // Tab goes through everything; the arrows go from branch to branch.
-  stack.onkeydown = (event) => {
-    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key]
-    const row = (event.target as Element).closest<HTMLElement>('.row')
-    if (!step || !row) return
-    event.preventDefault()
-    const rows = rowsShown()
-    focusRow(rows[rows.indexOf(row) + step])
-  }
-
-  /** Draws at once, with nothing moving or fading. */
-  function drawStill(page: Page): void {
-    isStill = true
-    document.body.classList.add('is-still')
-    show(page)
-    // The styles have to land before motion is allowed again, or it starts from the old ones.
-    void document.body.offsetHeight
-    document.body.classList.remove('is-still')
-    isStill = false
-  }
+  arrowKeys(stack, focusRow)
 
   function draw(page: Page): void {
-    const isQuick = shown === WAITING && page.title !== WAITING && performance.now() - waitingSince < UNSEEN
-    if (isQuick) drawStill(page)
+    const isQuick = isWaiting && !isStandIn(page) && performance.now() - waitingSince < UNSEEN
+    if (isQuick) still(() => show(page))
     else show(page)
   }
 
@@ -112,15 +99,25 @@ export function createView(handlers: Handlers) {
     drawStatus(page)
     drawActions(page.buttons)
     drawResult(page.result)
+    const isList = page.items !== null
+    home.classList.toggle('is-off', isList)
+    actions.hidden = isList
+    branches.hidden = isList
+    stacks.hidden = !isList
     const isNotice = !Array.isArray(page.body) && page.body !== WAITING
-    drawRows(isNotice ? [] : (page.body as Row[] | typeof WAITING), page.title !== shown)
+    if (page.items) list.draw(page.items)
+    else drawRows(isNotice ? [] : (page.body as Row[] | typeof WAITING), page.title !== shown || isWaiting)
     if (isNotice) drawNotice(page.body as Notice)
     // Its button goes with it, so whoever pressed that lands on the first branch.
-    else if (notice.contains(document.activeElement)) focusRow(stack.firstElementChild)
+    else if (notice.contains(document.activeElement)) focusRow((isList ? stacks : stack).querySelector('.row:has(.open)'))
     notice.hidden = !isNotice
-    if (page.title === WAITING && shown !== WAITING) waitingSince = performance.now()
+    if (isStandIn(page) && !isWaiting) waitingSince = performance.now()
+    isWaiting = isStandIn(page)
     shown = page.title
+    shownPlace = page.place
   }
+
+  const isStandIn = (page: Page) => page.body === WAITING || page.items === WAITING
 
   function drawTitle({ title: text, ticketUrl }: Page): void {
     const link = title.querySelector('a')
@@ -198,54 +195,20 @@ export function createView(handlers: Handlers) {
     find<HTMLButtonElement>('button', notice).hidden = !canRetry
   }
 
+  /** Another stack takes over the rows by position. The base's is laid out its own way, so it's never one of them. */
+  function takeOver(before: HTMLElement[], key: string, i: number): HTMLElement | undefined {
+    const row = before[i]
+    if (!row || row.classList.contains('is-base') !== key.startsWith('default:')) return
+    if (row.dataset.key !== key) closeRow(row)
+    return row
+  }
+
   function drawRows(body: Row[] | typeof WAITING, isOther: boolean): void {
-    const isWaiting = body === WAITING
-    const keys = isWaiting ? Array.from({ length: STAND_INS }, (_, i) => `waiting:${i}`) : body.map((row) => row.key)
-    const before = rowsShown()
-    if (before.map((row) => row.dataset.key).join() !== keys.join()) arrange(before, keys, isOther)
-    if (isWaiting) rowsShown().forEach(drawStandIn)
-    else body.forEach((row, i) => drawRow(stack.children[i] as HTMLElement, row))
-  }
-
-  /** Makes the rows these keys, in this order. The ones that stay slide to their place; the others fade. */
-  function arrange(before: HTMLElement[], keys: string[], isOther: boolean): void {
-    const tops = new Map(before.map((row) => [row, row.offsetTop]))
-    const byKey = new Map(before.map((row) => [row.dataset.key, row]))
-    // Another stack takes over the rows by position. The base's is laid out its own way, so it's never one of them.
-    const sameKind = (row: HTMLElement | undefined, key: string) => (row?.classList.contains('is-base') === key.startsWith('default:') ? row : undefined)
-    const after = keys.map((key, i) => (isOther ? sameKind(before[i], key) : byKey.get(key)) ?? newRow())
-    after.forEach((row, i) => {
-      if (row.dataset.key !== keys[i] && isOther) closeRow(row)
-      row.dataset.key = keys[i]
-      if (stack.children[i] !== row) stack.insertBefore(row, stack.children[i] ?? null)
-    })
-    const gone = before.filter((row) => !after.includes(row))
-    const focused = gone.find((row) => row.contains(document.activeElement))
-    if (focused) focusRow(after[Math.min(before.indexOf(focused), after.length - 1)])
-    for (const row of gone) leave(row, tops.get(row)!)
-    for (const row of after) {
-      const top = tops.get(row)
-      if (top === undefined) move(row, [{ opacity: 0 }, { opacity: 1 }])
-      else if (top !== row.offsetTop) move(row, [{ translate: `0 ${top - row.offsetTop}px` }, { translate: '0 0' }])
-    }
-  }
-
-  function newRow(): HTMLElement {
-    return (template.content.cloneNode(true) as DocumentFragment).firstElementChild as HTMLElement
-  }
-
-  /** Fades a row out over the place it had, out of the others' way. */
-  function leave(row: HTMLElement, top: number): void {
-    row.remove()
-    if (isCalm()) return
-    row.inert = true
-    row.style.top = `${top}px`
-    leaving.append(row)
-    row.animate([{ opacity: 1 }, { opacity: 0 }], { duration: QUICK, fill: 'forwards' }).onfinish = () => row.remove()
-  }
-
-  function move(row: HTMLElement, frames: Keyframe[]): void {
-    if (!isCalm()) row.animate(frames, { duration: QUICK, easing: 'ease-out' })
+    const keys = body === WAITING ? Array.from({ length: STAND_INS }, (_, i) => `waiting:${i}`) : body.map((row) => row.key)
+    rows.arrange(keys, isOther ? takeOver : undefined)
+    const elements = rows.shown()
+    if (body === WAITING) elements.forEach(drawStandIn)
+    else body.forEach((row, i) => drawRow(elements[i], row))
   }
 
   function drawStandIn(row: HTMLElement): void {
@@ -272,9 +235,9 @@ export function createView(handlers: Handlers) {
     fill(find('.number', element), row.number)
     fill(find('.title', element), row.title)
     fill(find('.detail', element), row.detail)
-    drawPill(find('.state', element), row.state)
-    drawPill(find('.pr', element), row.pr)
-    drawPill(find('.ci', element), row.ci)
+    fillPill(find('.state', element), row.state)
+    drawLink(find('.pr', element), row.pr)
+    drawLink(find('.ci', element), row.ci)
     drawMore(find('.more dl', element), row.more)
     setButton(element, null, row.isBase ? null : open.has(row.key))
   }
@@ -288,11 +251,10 @@ export function createView(handlers: Handlers) {
     if (isOpen === null) button.ariaExpanded = null
   }
 
-  function drawPill(element: HTMLElement, pill: Slot<Pill>): void {
+  /** A pill that may open its PR or build. */
+  function drawLink(element: HTMLAnchorElement, pill: Slot<Pill>): void {
+    fillPill(element, pill)
     const read = pill === WAITING ? null : pill
-    fill(element, pill === WAITING ? WAITING : (pill?.text ?? null))
-    setData(element, 'tone', read?.tone ?? 'neutral')
-    if (!(element instanceof HTMLAnchorElement)) return
     if (read?.href) {
       if (element.href !== read.href) element.href = read.href
       element.title = read.tooltip ?? ''
@@ -313,23 +275,6 @@ export function createView(handlers: Handlers) {
     })
   }
 
-  /** Changes an element's words, only when they differ. New ones in place of old ones fade in. */
-  function fill(element: HTMLElement, text: Slot<string>): void {
-    const isWaiting = text === WAITING
-    const wasWaiting = element.classList.contains('is-pending')
-    const words = text === WAITING ? '' : (text ?? '')
-    if (isWaiting === wasWaiting && element.textContent === words) return
-    const isNew = !element.textContent && !wasWaiting
-    element.classList.toggle('is-pending', isWaiting)
-    element.textContent = words
-    if (!isNew && words && !isCalm()) element.animate([{ opacity: 0.2 }, { opacity: 1 }], { duration: QUICK })
-  }
-
-  function setOpen(fold: HTMLElement, button: HTMLButtonElement, isOpen: boolean): void {
-    fold.classList.toggle('is-open', isOpen)
-    if (button.ariaExpanded !== String(isOpen)) button.ariaExpanded = String(isOpen)
-  }
-
   function closeRow(row: HTMLElement): void {
     const fold = row.querySelector<HTMLElement>('.more')
     if (fold) setOpen(fold, find('.open', row), false)
@@ -341,11 +286,22 @@ export function createView(handlers: Handlers) {
 
   return {
     draw,
-    /** Puts back a page as it was left, at once: the same rows open, at the same place. */
-    restore(page: Page, place: { open: string[]; scroll: number }): void {
+    /** Goes to a page as it was left, at once: the same rows open, at the same place. */
+    enter(page: Page, place: { open: string[]; scroll: number }): void {
+      // Stand-ins that nobody has seen yet have nothing to fade from.
+      const isSeen = !isWaiting || performance.now() - waitingSince >= UNSEEN
+      const isTurn = isSeen && shownPlace !== page.place
+      const left = shown
+      const hadFocus = document.activeElement !== document.body
       open = new Set(place.open)
-      drawStill(page)
+      still(() => show(page))
       scrollTo({ top: place.scroll, behavior: 'instant' })
+      if (!isTurn) return
+      const isList = page.place === 'list'
+      if (!isCalm()) (isList ? stacks : branches).animate([{ opacity: 0 }, { opacity: 1 }], { duration: QUICK })
+      if (!hadFocus) return
+      if (isList && typeof left === 'string') list.focus(left)
+      else title.focus()
     }
   }
 }
@@ -354,8 +310,4 @@ function make<K extends keyof HTMLElementTagNameMap>(name: K, text: string): HTM
   const made = document.createElement(name)
   made.textContent = text
   return made
-}
-
-function setData(element: HTMLElement, name: string, value: string): void {
-  if (element.dataset[name] !== value) element.dataset[name] = value
 }

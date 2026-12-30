@@ -4,7 +4,8 @@ import { KNOWN_HOSTS, type PrInfo } from '../pr-host'
 import type { StackView } from '../protocol'
 import { buildRows, parentLost, type Badge, type StackRowView } from '../tree'
 import { buttonsOf, type Button } from './buttons'
-import type { Loaded, Problem, Prs, Stack } from './loader'
+import type { ListItem } from './list-page'
+import { stackIn, type Loaded, type Problem, type Prs, type Stack } from './loader'
 import type { Result } from './result'
 import { IDLE, type Activity } from './runner'
 
@@ -38,6 +39,7 @@ export type Row = {
 export type Status = { tone: 'neutral' | 'warning' | 'danger'; text: string; reason: string | null }
 export type Notice = { title: string; text: string; canRetry: boolean }
 export type Page = {
+  place: 'stack' | 'list'
   title: Slot<string>
   ticketUrl: string | null
   subtitle: Slot<string>
@@ -45,6 +47,8 @@ export type Page = {
   isBusy: boolean
   /** The branches, top of the stack first; or why there are none. */
   body: Row[] | typeof WAITING | Notice
+  /** The list of every stack; null on a stack's page. */
+  items: ListItem[] | typeof WAITING | null
   /** What can be done with the stack; null without one. */
   buttons: Button[] | typeof WAITING | null
   /** What the last action left to say. */
@@ -54,7 +58,7 @@ export type Page = {
 /** How long a check runs before the page says what it's still waiting for. */
 const SLOW_MS = 8_000
 /** A check that's over sooner than this isn't worth changing the words for. */
-const NOTICED_MS = 500
+export const NOTICED_MS = 500
 
 export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE): Page {
   const { view } = loaded
@@ -62,23 +66,26 @@ export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE): 
   const isBusy = loaded.since !== null
   // What an action left to say is about its own stack, and so are the choices it offers.
   const result = view?.kind === 'stack' && view.key === activity.key ? activity.result : null
+  const page = { place: 'stack' as const, ticketUrl: null, items: null, status, isBusy, result }
   if (!view) {
     const problem = loaded.problems.git
-    const title = problem ? 'Stacked PRs' : WAITING
+    // One opened from the list is known by name before it's read.
+    const title = stackIn(loaded.workspace)?.key ?? (problem ? 'Stacked PRs' : WAITING)
     const body = problem ? { title: "Couldn't read the stack", text: problem.message ?? '', canRetry: true } : WAITING
-    return { title, ticketUrl: null, subtitle: problem ? null : WAITING, status, isBusy, body, buttons: problem ? null : WAITING, result }
+    return { ...page, title, subtitle: problem ? null : WAITING, body, buttons: problem ? null : WAITING }
   }
-  if (view.kind !== 'stack') return { title: 'Stacked PRs', ticketUrl: null, subtitle: null, status, isBusy, body: noStack(view), buttons: null, result }
+  if (view.kind !== 'stack') {
+    const text = view.kind === 'gone' ? 'No local repo has its branches any more.' : ''
+    return { ...page, title: 'Stacked PRs', subtitle: null, body: { title: whyNoStack(view), text, canRetry: false }, buttons: null }
+  }
   const others = view.repos.filter((repo) => repo !== view.repo)
   return {
+    ...page,
     title: view.key,
     ticketUrl: view.ticketUrl ?? null,
     subtitle: others.length ? `${view.repo} · also in ${others.join(', ')}` : view.repo,
-    status,
-    isBusy,
     body: rowsOf(view, loaded, now, activity),
-    buttons: buttonsOf({ stack: view, prs: loaded.prs, running: activity.running, isFetching: loaded.waitingFor.includes('origin') }),
-    result
+    buttons: buttonsOf({ stack: view, prs: loaded.prs, running: activity.running, isFetching: loaded.waitingFor.includes('origin') })
   }
 }
 
@@ -185,7 +192,7 @@ function statusOf(loaded: Loaded, now: number): Status {
 }
 
 /** `last` is when the PRs on screen were read, if there are any. Short, so it fits the two lines a narrow sidebar has. */
-function prProblem({ reason, host }: Problem, last: string): Pick<Status, 'tone' | 'text'> {
+export function prProblem({ reason, host }: Problem, last: string): Pick<Status, 'tone' | 'text'> {
   if (reason === 'no-host') return { tone: 'neutral', text: `No PRs: origin isn't on ${KNOWN_HOSTS}.` }
   if (reason === 'cli-missing') return { tone: 'warning', text: `No PRs without the gh command.${last}` }
   if (reason === 'signed-out') return { tone: 'warning', text: `Bitbucket isn't connected.${last}` }
@@ -199,24 +206,20 @@ function slowest({ waitingFor, prs }: Loaded): string {
   return 'origin'
 }
 
-function noStack(view: Exclude<StackView, { kind: 'stack' }>): Notice {
-  const say = (title: string, text: string): Notice => ({ title, text, canRetry: false })
-  if (view.kind === 'gone') return say(`${view.key} is gone`, 'No local repo has its branches any more.')
-  if (view.kind === 'standalone') return say('No stack here', `${view.branch} isn't part of one. A stack's branches end in a number, like PROJ-1_1 and PROJ-1_2.`)
-  switch (view.reason) {
-    case 'no-workspace':
-      return say('No workspace focused', 'Focus a workspace to see its stack.')
-    case 'not-local':
-      return say('Workspace is on another host', 'Only workspaces on this machine are read.')
-    case 'unresolved':
-      return say("Can't find this workspace's folder", "Orca's workspace list didn't name it.")
-    case 'missing':
-      return say("This workspace's folder is gone", 'Orca still lists it, but its folder was deleted.')
-    case 'detached':
-      return say('No branch checked out', 'Check out a branch to see its stack.')
-    case 'not-a-repo':
-      return say('Not a Git repository', 'This workspace has no Git branch to read.')
-  }
+/** Why a workspace has no stack to show. The list takes the page's place then, with this under its title. */
+export function whyNoStack(view: Exclude<StackView, { kind: 'stack' }>): string {
+  if (view.kind === 'gone') return `${view.key} is gone`
+  if (view.kind === 'standalone') return `${view.branch} isn't part of a stack`
+  return NO_WORKSPACE[view.reason]
+}
+
+const NO_WORKSPACE: Record<Extract<StackView, { kind: 'none' }>['reason'], string> = {
+  'no-workspace': 'No workspace is focused',
+  'not-local': 'This workspace is on another host',
+  unresolved: "This workspace's folder can't be found",
+  missing: "This workspace's folder was deleted",
+  detached: 'This workspace has no branch checked out',
+  'not-a-repo': "This workspace isn't a Git repository"
 }
 
 export function ago(at: number | null, now: number): string {

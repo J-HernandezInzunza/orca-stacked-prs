@@ -17,13 +17,16 @@ const SLOW = 'wait=1200,2500,2500'
  * aside slides on purpose, so that's kept apart, by branch: its steps, and what's in the card is measured from the card.
  */
 function watch() {
-  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, #actions button, .row, .name, .number, .title, .state, .detail, .pr, .ci'
+  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, #actions button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
   const places = new WeakMap()
-  const watched = { shift: 0, moved: {}, slides: {}, biggestStep: 0, animations: 0 }
+  const watched = { shift: 0, shifted: [], moved: {}, slides: {}, biggestStep: 0, animations: 0 }
   const asides = new Map()
   window.watched = watched
   new PerformanceObserver((list) => {
-    for (const entry of list.getEntries()) watched.shift += entry.value
+    for (const entry of list.getEntries()) {
+      watched.shift += entry.value
+      for (const { node } of entry.sources) watched.shifted.push(node?.id || node?.className || node?.nodeName)
+    }
   }).observe({ type: 'layout-shift', buffered: true })
   const look = () => {
     watched.animations = Math.max(watched.animations, document.getAnimations().filter((animation) => animation.effect.getComputedTiming().duration > 1).length)
@@ -76,7 +79,7 @@ function player(tab, url, width) {
     /** Presses one of the stack's buttons, from the keyboard's focus. */
     press: (action) => js(`{ const button = document.querySelector('[data-action="${action}"]'); button.focus(); button.click() }`),
     /** From here on only: what came before was someone else's case. */
-    restart: () => js('Object.assign(watched, { shift: 0, moved: {}, slides: {}, biggestStep: 0, animations: 0 })'),
+    restart: () => js('Object.assign(watched, { shift: 0, shifted: [], moved: {}, slides: {}, biggestStep: 0, animations: 0 })'),
     /** Only this branch's card slid, all one way, in small steps. */
     async expectSlide(branch, way) {
       const slides = await js('watched.slides')
@@ -96,7 +99,10 @@ const STACK = 'stack=APP-51'
 const FITS = `[...document.querySelectorAll('#actions button, #result')].every((part) => {
   const { left, right, bottom } = part.getBoundingClientRect()
   return left >= 0 && right <= innerWidth && bottom <= innerHeight && part.scrollWidth <= part.clientWidth
-}) && [...document.querySelectorAll('#actions span, .links .pill')].every((text) => text.scrollWidth <= text.clientWidth)`
+}) && [...document.querySelectorAll('#actions span, .links .pill, .repos .pill')].every((text) => text.scrollWidth <= text.clientWidth + 1)`
+const MISFITS = `[...document.querySelectorAll('.links .pill, .repos .pill')].filter((text) => text.scrollWidth > text.clientWidth + 1).map((text) => text.textContent + ' ' + text.scrollWidth + '>' + text.clientWidth).join(', ')`
+const LIST = 'stack=none'
+const STACKS = `[...document.querySelectorAll('#list [data-key^="stack:"]')]`
 const CASES = {
   'First open': async (p) => {
     await p.open(STACK)
@@ -264,6 +270,79 @@ const CASES = {
     await p.settle()
     await p.expect(`document.querySelector('#result h2').textContent === 'Restacked'`, 'the result where it was started')
   },
+  'The list, slow answers': async (p) => {
+    await p.open(`${LIST}&${SLOW}`)
+    await p.settle()
+    await p.expect(`${STACKS}.length === 6`, 'every recent stack')
+    await p.expect(`${MISFITS} === ''`, `the pills to fit: ${await p.js(MISFITS)}`)
+    await p.expect('document.documentElement.scrollWidth <= innerWidth', 'nothing wider than the panel')
+    await p.expect(`document.querySelector('.is-ready').previousElementSibling.dataset.key === 'heading:In progress'`, 'a finished stack to stay where it was read')
+  },
+  'The list, reopened, then refreshed': async (p) => {
+    await p.open(LIST)
+    await p.settle()
+    await p.open(`${LIST}&${SLOW}`, { isReopened: true })
+    await p.expect(`${STACKS}.length === 6 && !document.querySelector('#stacks .is-pending')`, 'the last list at once')
+    await p.settle()
+    await p.refresh()
+  },
+  "The list's PRs can't be read, then can": async (p) => {
+    await p.open(LIST)
+    await p.settle()
+    // Seen before, so Refresh has no stack left to move to the top.
+    await p.open(LIST, { isReopened: true })
+    await p.settle()
+    await p.refresh(`stage.fail['stacks.status'] = 'no network'`)
+    await p.expect(`document.querySelector('#status').dataset.tone === 'warning' && document.querySelector('#list .links .pill').textContent === 'ready to close out'`, 'a warning, and the last PRs to stay')
+    await p.refresh('stage.fail = {}')
+    await p.expect(`document.querySelector('#status').dataset.tone === 'neutral'`, 'the warning to go')
+  },
+  "The list can't be read, then recovers by itself": async (p) => {
+    await p.open(`${LIST}&fail=stacks.list`)
+    await p.settle()
+    await p.expect('!document.querySelector("#retry").hidden', 'a way to try again')
+    await p.js('stage.fail = {}')
+    await until(() => p.js('document.querySelector("#notice").hidden'), 'the retry')
+    await p.settle()
+  },
+  'Into a stack and back, from the keyboard': async (p) => {
+    await p.open(LIST, { height: 300 })
+    await p.settle()
+    await p.js(`{ const card = document.querySelector('[data-key="stack:APP-57"] .open'); card.focus({ preventScroll: true }); scrollTo(0, 150) }`)
+    await sleep(400)
+    await p.js(`document.activeElement.click()`)
+    await p.settle()
+    await p.expect(`document.querySelector('#title').textContent === 'APP-57' && scrollY === 0 && document.activeElement.id === 'title'`, 'the stack, from its top')
+    await p.js(`document.querySelector('#home').focus(); document.querySelector('#home').click()`)
+    await p.settle()
+    await p.expect(`scrollY === 150 && document.activeElement.closest('.row')?.dataset.key === 'stack:APP-57'`, 'the list where it was left')
+  },
+  'A stack opened from the list, reopened': async (p) => {
+    await p.open(LIST)
+    await p.settle()
+    await p.js(`document.querySelector('[data-key="stack:APP-42"] .open').click()`)
+    await p.settle()
+    await p.open(`${LIST}&${SLOW}`, { isReopened: true })
+    await p.expect(`document.querySelector('#title').textContent === 'APP-42' && !document.querySelector('.is-pending')`, 'the same stack at once')
+    await p.settle()
+  },
+  'A branch switched in a terminal, with the list showing': async (p) => {
+    await p.open(LIST)
+    await p.settle()
+    await p.js(`stage.stack = 'APP-51'`)
+    await until(() => p.js(`document.querySelector('#title').textContent === 'APP-51'`), 'its stack to take over from the list')
+    await p.settle()
+    await p.js(`stage.stack = null`)
+    await until(() => p.js(`document.querySelector('#title').textContent === 'All stacks'`), 'the list to come back')
+    await p.settle()
+  },
+  "One repo's part of a stack, from the list": async (p) => {
+    await p.open(LIST)
+    await p.settle()
+    await p.js(`document.querySelector('[data-repo="catalog"]').click()`)
+    await p.settle()
+    await p.expect(`document.querySelector('#title').textContent === 'APP-42' && document.querySelector('#subtitle').textContent.startsWith('catalog')`, 'the stack in that repo')
+  },
   'The theme changes': async (p) => {
     await p.open(STACK)
     await p.settle()
@@ -272,26 +351,33 @@ const CASES = {
   }
 }
 
-/** The one time rows do move: a branch lands, and the ones under it slide up. */
-async function landing(p, tab) {
-  await p.open(STACK)
+/** The times rows do move: a branch lands and the ones under it slide up, or a finished stack goes to the top of the list. */
+async function landing(p, tab, query, change) {
+  await p.open(query)
   await p.settle()
   await p.restart()
-  await p.refresh(`stage.twists.add('bottom-landed')`)
+  await p.refresh(change)
   const slide = await p.js('watched')
   if (!slide.biggestStep) throw new Error("The rows didn't move, or this check can't see it")
   if (Object.keys(slide.moved).some((name) => name.startsWith('#'))) throw new Error('The header moved')
   await tab.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
-  await p.open(STACK)
+  await p.open(query)
   await p.settle()
-  await p.press('restack')
-  await p.settle()
-  await p.refresh(`stage.twists.add('bottom-landed')`)
+  if (query === STACK) {
+    await p.press('restack')
+    await p.settle()
+  }
+  await p.refresh(change)
   const calm = await p.js('watched')
   if (calm.animations) throw new Error('Something was animated with reduced motion on')
   await tab.send('Emulation.setEmulatedMedia', { features: [] })
   return slide.biggestStep
 }
+
+const LANDINGS = [
+  ['A branch lands: the biggest step of its slide', STACK, `stage.twists.add('bottom-landed')`],
+  ['A stack is finished: the biggest step of its slide', LIST, `stage.twists.add('APP-57-merged')`]
+]
 
 /** The main states, as pictures: what each opens, and what's done before it's taken. */
 const SHOTS = {
@@ -306,7 +392,10 @@ const SHOTS = {
   'prs-failed': ['', (p) => p.settle().then(() => p.refresh(`stage.fail['prs.get'] = 'no network'`))],
   'all-failed': ['fail=stack.get', (p) => p.settle()],
   'long-names': ['twists=long-names', (p) => p.settle()],
-  'no-stack': ['stack=none', (p) => p.settle()]
+  list: ['stack=none', (p) => p.settle()],
+  'list-git-only': ['stack=none&wait=60,60000,60000', () => sleep(1000)],
+  'list-here': ['', (p) => p.settle().then(() => p.js(`document.querySelector('#home').click()`)).then(() => p.settle())],
+  'list-older': ['stack=none', (p) => p.settle().then(() => p.js(`document.querySelector('[data-key="older"] .open').click()`)).then(() => p.settle()).then(() => p.js('scrollTo(0, 9999)')).then(() => sleep(200))]
 }
 
 async function takeShots(tab, p, width, dir) {
@@ -334,19 +423,23 @@ const results = await Promise.all(
       for (const [name, play] of Object.entries(CASES)) {
         try {
           await play(p)
-          const { shift, moved } = await p.js('watched')
+          const { shift, shifted, moved } = await p.js('watched')
           const parts = Object.entries(moved).map(([part, px]) => `${part} ${px}px`)
+          // Chrome's own word on what shifted, for what the parts above don't cover.
+          if (shift && !parts.length) parts.push(...new Set(shifted))
           found[name] = shift || parts.length ? `${shift.toFixed(4)} (${parts.join(', ')})` : '0'
         } catch (error) {
           found[name] = error.message
         }
         if (found[name] !== '0') failures++
       }
-      try {
-        found['A branch lands: the biggest step of its slide'] = `${await landing(p, tab)}px a frame`
-      } catch (error) {
-        failures++
-        found['A branch lands: the biggest step of its slide'] = error.message
+      for (const [name, query, change] of LANDINGS) {
+        try {
+          found[name] = `${await landing(p, tab, query, change)}px a frame`
+        } catch (error) {
+          failures++
+          found[name] = error.message
+        }
       }
       if (shotsAt > 0) await takeShots(tab, p, width, process.argv[shotsAt + 1])
       return found

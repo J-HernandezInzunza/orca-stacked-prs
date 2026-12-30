@@ -15,7 +15,7 @@ export type Problem = {
 }
 
 export type Loaded = {
-  /** The focused workspace; undefined until Orca has said which. */
+  /** The focused workspace, or a stack opened from the list (see `opened`); undefined until Orca has said which. */
   workspace: string | null | undefined
   view: StackView | null
   viewReadAt: number | null
@@ -41,7 +41,7 @@ export const NOTHING: Loaded = {
 
 export type Remembered = Pick<Loaded, 'view' | 'viewReadAt' | 'prs' | 'prsReadAt'>
 export type Deps = {
-  readStack(): Promise<StackView>
+  readStack(workspace: string | null): Promise<StackView>
   readPrs(stack: Stack): Promise<PrsView>
   /** Changes when git does; null when that can't be told right now. */
   readMark(workspace: string): Promise<string | null>
@@ -50,6 +50,14 @@ export type Deps = {
   recall(workspace: string | null): Remembered | null
   remember(workspace: string | null, shown: Remembered): void
   show(loaded: Loaded): void
+}
+
+/** A stack opened from the list, in one of its repos if that's what was pressed, stands in for a workspace under this name. */
+export const opened = (key: string, repo?: string) => ['stack:', key, repo && ` ${repo}`].filter(Boolean).join('')
+/** The stack that was opened, or null for a workspace of Orca's. */
+export function stackIn(workspace: string | null | undefined): { key: string; repo?: string } | null {
+  const [, key, repo] = workspace?.match(/^stack:(\S+)(?: (.+))?$/) ?? []
+  return key ? { key, ...(repo && { repo }) } : null
 }
 
 /** `retryMs`: the waits after one failure, two, and so on. `ciMs`: how often PRs are read while a build runs. */
@@ -104,7 +112,7 @@ export function createLoader(deps: Deps) {
 
   const readGit = (mine: number) =>
     read(mine, 'git', async () => {
-      const view = await deps.readStack()
+      const view = await deps.readStack(loaded.workspace ?? null)
       const viewReadAt = Date.now()
       // Another branch was checked out in the same workspace: the last stack's PRs aren't this one's.
       if (isSameStack(loaded.view, view)) return { view, viewReadAt }
@@ -178,7 +186,7 @@ export function createLoader(deps: Deps) {
   const isUnsettled = () => held.has(loaded.workspace ?? null) || loaded.waitingFor.includes('git') || loaded.waitingFor.includes('origin')
 
   return {
-    /** Orca's focused workspace, or news about the same one (a terminal opened or closed). */
+    /** What to show from now on, or news about the same one (a terminal opened or closed). */
     focus(workspace: string | null): void {
       if (workspace === loaded.workspace) {
         if (loaded.since === null) void check(['git'], true)

@@ -34,7 +34,7 @@ function start(changes: Partial<Deps> = {}) {
   }
   const loader = createLoader({
     ...answers,
-    readStack: () => (calls.push('git'), answers.readStack()),
+    readStack: (workspace) => (calls.push('git'), answers.readStack(workspace)),
     readPrs: (stack) => (calls.push('prs'), answers.readPrs(stack)),
     readMark: (workspace) => answers.readMark(workspace),
     fetchOrigin: (stack) => (calls.push('origin'), answers.fetchOrigin(stack)),

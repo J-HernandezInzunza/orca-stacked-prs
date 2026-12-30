@@ -78,7 +78,13 @@ test('a stack that never came can be tried again', () => {
 
 test('a workspace without a stack says why', () => {
   const page = pageOf(loaded({ view: { kind: 'standalone', branch: 'develop' }, prs: null }), NOW)
-  assert.equal((page.body as Notice).title, 'No stack here')
+  assert.equal((page.body as Notice).title, "develop isn't part of a stack")
+})
+
+test('a stack opened from the list is named before it is read', () => {
+  const page = pageOf({ ...NOTHING, workspace: 'stack:APP-42' }, NOW)
+  assert.equal(page.title, 'APP-42')
+  assert.equal(page.body, WAITING)
 })
 
 test('ages are short', () => {

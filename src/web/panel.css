@@ -32,6 +32,7 @@ h1 a { text-decoration: underline; text-decoration-color: var(--line); text-unde
 #subtitle { height: 18px; line-height: 18px; color: var(--neutral); }
 
 .icon-button { flex: none; width: 28px; height: 28px; padding: 6px; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.icon-button.is-off { visibility: hidden; }
 .icon-button:hover { background: var(--orca-accent, light-dark(#eee, #333)); }
 .icon-button svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* A check that's over in a blink doesn't spin. view.ts lets a turn finish before it stops. */
@@ -96,9 +97,9 @@ h1 a { text-decoration: underline; text-decoration-color: var(--line); text-unde
 }
 main { margin-top: 6px; }
 /* Rows on their way out, over the place they had. */
-#leaving { position: relative; }
-#leaving .row { position: absolute; left: 0; right: 0; }
-#stack { position: relative; padding: 0; }
+.leaving { position: relative; }
+.leaving .row { position: absolute; left: 0; right: 0; }
+.rows { position: relative; padding: 0; }
 .row { --place: var(--on); padding-bottom: var(--gap); list-style: none; }
 .row:is(.is-base, .is-faded, .is-waiting) { --place: var(--link); }
 .row.is-off { --place: var(--off); }
@@ -159,6 +160,32 @@ main { margin-top: 6px; }
 .more dd { overflow-wrap: anywhere; }
 .more dd:last-child { min-height: 36px; }
 
+/* The list of every stack: the same cards, one for each stack, so none of them are joined. */
+#stacks .row { --place: var(--link); }
+#stacks .row.is-ready { --place: var(--on); }
+#stacks .card { grid-template-columns: minmax(0, 1fr) 138px; width: 100%; }
+#stacks .card:has(.open:hover) { background: var(--orca-accent, light-dark(#eee, #333)); }
+/* The whole card opens its stack. */
+#stacks .card .open::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
+#stacks .card .open:focus-visible { outline: none; }
+#stacks .card .open:focus-visible::after { outline: 2px solid var(--orca-ring, Highlight); outline-offset: 1px; }
+#stacks .links { grid-column: 2; grid-row: 1; }
+#stacks .links .pill[data-tone="neutral"] { border-color: transparent; padding-inline: 0; }
+#stacks h2 { height: 24px; padding-top: 2px; color: var(--neutral); font-size: 12px; font-weight: 500; line-height: 20px; }
+#stacks h2.is-pending { --bar: 80px; }
+#stacks p { padding: 4px 0; color: var(--neutral); font-size: 12px; overflow-wrap: anywhere; }
+.repos { grid-column: 1 / -1; padding: 0 0 5px calc(var(--dot-at) + var(--dot) + 3px); list-style: none; font-size: 12px; }
+.repos:empty { display: none; }
+/* Pressing a repo opens the stack there, over the card's own press. */
+.repos button { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 100px; gap: 8px; align-items: center; width: 100%; height: 26px; padding: 0 8px 0 6px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
+.repos button:hover { background: color-mix(in srgb, var(--orca-foreground, CanvasText) 8%, transparent); }
+.repos .repo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repos .pill { text-align: center; }
+#stacks .row > .open { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; padding: 0 6px; color: var(--neutral); }
+#stacks .row > .open:hover { color: inherit; }
+#stacks .row > .open svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: rotate var(--quick); }
+#stacks .row > .open[aria-expanded="true"] svg { rotate: 90deg; }
+
 /* Something on its way has the box it will have once it's read, with a bar in it. The bar shows only after a moment, so a
    fast answer has nothing to replace. */
 .is-pending { animation: appear 200ms ease-out 150ms backwards; }
@@ -192,7 +219,15 @@ main { margin-top: 6px; }
   .card { grid-template-columns: minmax(0, 1fr); }
   .open { padding-bottom: 2px; }
   .links .pill { padding: 0 2px; }
+  .repos button { grid-template-columns: minmax(0, 1fr) 72px; }
+  /* The repo's own page has the rest. */
+  .repos .detail { display: none; }
   .links { grid-template: var(--row-line) / 1fr 1fr; padding: 2px 8px 6px calc(var(--dot-at) + var(--dot) + 9px); }
+  #stacks .card { grid-template-columns: minmax(0, 1fr); }
+  /* The first may be wider than its place: "ready to close out" has no second one beside it. */
+  #stacks .links { grid-row: 2; grid-column: 1; grid-template-columns: 70px minmax(0, 1fr); }
+  #stacks .links .pill:first-child { width: max-content; min-width: 100%; max-width: none; padding-inline: 5px; }
+  #stacks .links .pill[data-tone="neutral"] { text-align: left; }
 }
 
 .is-still * { transition: none !important; animation: none !important; }
