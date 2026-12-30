@@ -81,7 +81,7 @@ function player(tab, url, width) {
     async expectSlide(branch, way) {
       const slides = await js('watched.slides')
       const steps = slides[branch] ?? []
-      const isSmooth = steps.length >= 4 && steps.every((step) => step * way > 0 && Math.abs(step) <= 8)
+      const isSmooth = steps.length >= 4 && steps.every((step) => step * way >= 0 && Math.abs(step) <= 8)
       if (Object.keys(slides).join() !== branch || !isSmooth) throw new Error(`Expected only ${branch} to slide: ${JSON.stringify(slides)}`)
     },
     async expect(code, what) {

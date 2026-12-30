@@ -249,7 +249,9 @@ export function createView(handlers: Handlers) {
   function drawStandIn(row: HTMLElement): void {
     row.className = 'row is-waiting'
     setData(row, 'link', 'apart')
-    for (const part of ['.name', '.title', '.detail', '.state', '.pr', '.ci']) fill(find(part, row), WAITING)
+    // Its title's place depends on the name, so there's none to hold yet.
+    fill(find('.title', row), null)
+    for (const part of ['.name', '.detail', '.state', '.pr', '.ci']) fill(find(part, row), WAITING)
     fill(find('.number', row), null)
     setButton(row, 'Reading a branch', null)
   }

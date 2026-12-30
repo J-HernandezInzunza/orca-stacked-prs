@@ -125,11 +125,13 @@ main { margin-top: 6px; }
 
 .open { display: grid; grid-template-rows: var(--row-line) var(--row-line); gap: 4px; align-items: center; min-width: 0; padding: 5px 4px 6px calc(var(--dot-at) + var(--dot) + 9px); border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
 .is-base .open, .is-waiting .open { cursor: default; }
+.branch { display: block; min-width: 0; }
 .who { display: flex; align-items: center; min-width: 0; font-weight: 500; }
 .is-current .who { font-weight: 600; }
 .is-faded .who { color: var(--neutral); }
 /* Only a wide panel has room for the PR's title. */
 .title { display: none; }
+.title:empty:not(.is-pending) { visibility: hidden; }
 .name, .number, .detail { height: var(--row-line); line-height: var(--row-line); }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .number { flex: none; }
