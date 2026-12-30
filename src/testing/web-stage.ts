@@ -4,9 +4,9 @@
 import type { ProgressEvent } from '../restack'
 import { showcase } from './showcase'
 
-type Request = 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
+type Request = 'stacks.list' | 'stacks.status' | 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
 /** What happened to the stack since: it's done to the answers, so git and the PRs agree. */
-type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared'
+type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'APP-57-merged'
 
 /** Orca's own neutral colors. */
 const THEMES = {
@@ -21,7 +21,7 @@ const stage = {
   /** The focused workspace's stack; null when it isn't on one. */
   stack: address.get('stack') === 'none' ? null : (address.get('stack') ?? 'APP-51'),
   /** How long each answer takes, in ms. */
-  wait: { 'stack.get': git, 'prs.get': prs, 'stack.fetch': origin, 'stack.restack': 700, 'stack.update': 900, 'stack.push': 700, 'stack.fix': 500 } as Record<Request, number>,
+  wait: { 'stacks.list': git, 'stacks.status': prs, 'stack.get': git, 'prs.get': prs, 'stack.fetch': origin, 'stack.restack': 700, 'stack.update': 900, 'stack.push': 700, 'stack.fix': 500 } as Record<Request, number>,
   /** The requests that fail, with what they say. */
   fail: Object.fromEntries((address.get('fail') ?? '').split(',').map((name) => [name, 'no network'])) as Partial<Record<Request, string>>,
   twists: new Set((address.get('twists') ?? '').split(',').filter(Boolean) as Twist[]),
@@ -125,6 +125,7 @@ function twisted(name: Request, answer: any): unknown {
       Object.assign(answer.entries[0], { parent: answer.defaultBranch, parentReason: 'default' })
     }
   }
+  if (name === 'stacks.status' && twists.has('APP-57-merged') && answer.host === 'Bitbucket') Object.assign(answer, { merged: 2, open: 0, none: 0 })
   if (name === 'prs.get' && answer.kind === 'ok') {
     if (twists.has('signed-out')) return { kind: 'unavailable', reason: 'signed-out', host: 'Bitbucket' }
     const titles = ['Read tax rates from the new service', 'Show the tax on each line of the cart and in the receipt email', 'Drop the old tax tables']

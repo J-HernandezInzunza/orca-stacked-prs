@@ -80,11 +80,13 @@ won't tell you.
 | File | What it does |
 |---|---|
 | `main.ts` | connects the rest to Orca |
-| `loader.ts` | when each part is read, and what stays on screen meanwhile |
-| `page.ts` | what to show for what's been read, as plain data |
-| `view.ts`, `panel.css`, `index.html` | put that on screen by changing only what differs |
+| `loader.ts` | when each part of a stack is read, and what stays on screen meanwhile |
+| `lister.ts` | the same for the list of every stack |
+| `page.ts`, `list-page.ts` | what a stack's page and the list show for what's been read, as plain data |
+| `view.ts`, `list-view.ts`, `panel.css`, `index.html` | put that on screen by changing only what differs |
+| `parts.ts`, `rows.ts` | what both views draw with: words that fade, and rows that slide |
 | `buttons.ts`, `runner.ts`, `result.ts` | which actions can run, running one, and what it left to say |
-| `memory.ts` | what each workspace last showed, for when the panel is reopened |
+| `memory.ts` | what each workspace and the list last showed, and where the panel was, for when it's reopened |
 
 In a plain browser, `src/testing/web-stage.ts` stands in for Orca and answers from the showcase's stacks.
 

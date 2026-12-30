@@ -15,7 +15,7 @@ export type Problem = {
 }
 
 export type Loaded = {
-  /** The focused workspace; undefined until Orca has said which. */
+  /** The focused workspace, or a stack opened from the list (see `opened`); undefined until Orca has said which. */
   workspace: string | null | undefined
   view: StackView | null
   viewReadAt: number | null
@@ -41,7 +41,7 @@ export const NOTHING: Loaded = {
 
 export type Remembered = Pick<Loaded, 'view' | 'viewReadAt' | 'prs' | 'prsReadAt'>
 export type Deps = {
-  readStack(): Promise<StackView>
+  readStack(workspace: string | null): Promise<StackView>
   readPrs(stack: Stack): Promise<PrsView>
   fetchOrigin(stack: Stack): Promise<{ ok: true } | { ok: false; message: string }>
   /** What a workspace last showed, so a reopened panel starts with it. */
@@ -49,6 +49,11 @@ export type Deps = {
   remember(workspace: string | null, shown: Remembered): void
   show(loaded: Loaded): void
 }
+
+/** A stack opened from the list stands in for a workspace, under this name. */
+export const opened = (key: string) => `stack:${key}`
+/** The stack that was opened, or null for a workspace of Orca's. */
+export const stackIn = (workspace: string | null | undefined) => (workspace?.startsWith('stack:') ? workspace.slice('stack:'.length) : null)
 
 /** `retryMs`: the waits after one failure, two, and so on. `ciMs`: how often PRs are read while a build runs. */
 export const timing = { retryMs: [5_000, 15_000, 60_000], ciMs: 30_000 }
@@ -97,7 +102,7 @@ export function createLoader(deps: Deps) {
 
   const readGit = (mine: number) =>
     read(mine, 'git', async () => {
-      const view = await deps.readStack()
+      const view = await deps.readStack(loaded.workspace ?? null)
       const viewReadAt = Date.now()
       // Another branch was checked out in the same workspace: the last stack's PRs aren't this one's.
       return isSameStack(loaded.view, view) ? { view, viewReadAt } : { view, viewReadAt, prs: null, prsReadAt: null, problems: {} }
@@ -161,7 +166,7 @@ export function createLoader(deps: Deps) {
   }
 
   return {
-    /** Orca's focused workspace, or news about the same one (a terminal opened or closed). */
+    /** What to show from now on, or news about the same one (a terminal opened or closed). */
     focus(workspace: string | null): void {
       if (workspace === loaded.workspace) {
         if (loaded.since === null) void check(['git'], true)
