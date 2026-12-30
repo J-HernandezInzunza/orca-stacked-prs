@@ -23,6 +23,9 @@ The plugin itself has no build step and no dependencies: Orca loads `src/` as it
 | `npm run check` | renders the panel once per scenario in `src/panel.check.ts` |
 | `npm run validate` | checks the manifest and the files it lists |
 | `npm run shots` | regenerates the listing images (see below) |
+| `npm run web` | the trial web panel in your browser, on made-up stacks (see below) |
+| `npm run web:check` | plays that panel through loading, failing and recovering in Chrome, and fails if anything jumps |
+| `npm run web:record` | films it into `.orca/web-film/film.mp4`; needs Chrome and ffmpeg |
 | `orca plugin dev watch .` | loads this folder into Orca; Ctrl-C unloads it |
 | `orca plugin dev request . stack.get --json` | calls the worker as the panel would |
 
@@ -68,6 +71,20 @@ won't tell you.
 - `src/protocol.ts`: the panel/worker contract.
 - `src/testing/`: throwaway git repos (`fixture.ts`), fakes for Bitbucket's API and `gh`, and the invented machine the listing images are drawn from (`showcase.ts`).
 - `tools/shots.mjs`: regenerates `assets/` from that machine (see below).
+
+## The trial web panel
+
+`src/web/` is one stack's page as a web page, read only, beside the real panel. It asks the same worker the same questions.
+
+| File | What it does |
+|---|---|
+| `main.ts` | connects the rest to Orca |
+| `loader.ts` | when each part is read, and what stays on screen meanwhile |
+| `page.ts` | what to show for what's been read, as plain data |
+| `view.ts`, `panel.css`, `index.html` | put that on screen by changing only what differs |
+| `memory.ts` | what each workspace last showed, for when the panel is reopened |
+
+In a plain browser, `src/testing/web-stage.ts` stands in for Orca and answers from the showcase's stacks.
 
 ## Listing images
 

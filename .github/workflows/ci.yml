@@ -55,3 +55,24 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run check
+
+  # The web panel in Chrome, on made-up stacks: nothing may change place by itself. No Orca needed. The
+  # pictures and the recording it takes are the run's `web-panel` download.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - run: npm run web:check -- --shots .orca/web/shots
+      - run: command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -qy ffmpeg)
+      - run: npm run web:record -- .orca/web
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: web-panel
+          path: .orca/web
+          include-hidden-files: true
+          retention-days: 7

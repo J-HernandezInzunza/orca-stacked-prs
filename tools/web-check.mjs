@@ -1,0 +1,239 @@
+// Checks in Chrome that nothing in the web panel jumps: `npm run web:check`. It plays what can happen to someone using it,
+// at three sidebar widths, and watches every frame. A case fails if anything on screen changes place by itself.
+//
+//   npm run web:check                    # prints a table, and fails if something moved
+//   npm run web:check -- --shots <dir>   # also takes pictures of the main states
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { openPanel, sleep, until, withChrome } from './chrome.mjs'
+import { serve } from './web-server.mjs'
+
+/** Orca's narrowest sidebar, a usual one, and a wide one. */
+const WIDTHS = [220, 380, 900]
+const SLOW = 'wait=1200,2500,2500'
+
+/** Runs in the page: Chrome's own layout-shift score, and every part that isn't where it was a frame ago. */
+function watch() {
+  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .row, .name, .number, .state, .detail, .pr, .ci'
+  const places = new WeakMap()
+  const watched = { shift: 0, moved: {}, biggestStep: 0, animations: 0 }
+  window.watched = watched
+  new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) watched.shift += entry.value
+  }).observe({ type: 'layout-shift', buffered: true })
+  const look = () => {
+    watched.animations = Math.max(watched.animations, document.getAnimations().filter((animation) => animation.effect.getComputedTiming().duration > 1).length)
+    for (const part of document.querySelectorAll(PARTS)) {
+      if (!part.checkVisibility({ visibilityProperty: true })) {
+        places.delete(part)
+        continue
+      }
+      const { left, top } = part.getBoundingClientRect()
+      const place = { left, top: part.closest('#top') ? top : top + scrollY }
+      const before = places.get(part)
+      places.set(part, place)
+      if (!before) continue
+      const step = Math.max(Math.abs(place.left - before.left), Math.abs(place.top - before.top))
+      if (step < 0.5) continue
+      const name = part.id ? `#${part.id}` : `.${part.classList[0]}`
+      watched.moved[name] = Math.max(watched.moved[name] ?? 0, Math.round(step))
+      watched.biggestStep = Math.max(watched.biggestStep, Math.round(step))
+    }
+    requestAnimationFrame(look)
+  }
+  requestAnimationFrame(look)
+}
+
+/** What a case can do. */
+function player(tab, url, width) {
+  const { js } = tab
+  const player = {
+    js,
+    open: (query, options) => openPanel(tab, url, query, { width, ...options }),
+    /** Until the page has nothing on its way, and what moved has stopped. */
+    async settle() {
+      await sleep(100)
+      await until(() => js('document.querySelector("#refresh").ariaBusy === "false"'), 'the check to end')
+      await sleep(350)
+    },
+    async refresh(change = '') {
+      await js(`${change}; document.querySelector('#refresh').click()`)
+      await player.settle()
+    },
+    /** From here on only: what came before was someone else's case. */
+    restart: () => js('Object.assign(watched, { shift: 0, moved: {}, biggestStep: 0, animations: 0 })'),
+    async expect(code, what) {
+      if (!(await js(code))) throw new Error(`Expected ${what}`)
+    }
+  }
+  return player
+}
+
+const STACK = 'stack=APP-51'
+const CASES = {
+  'First open': async (p) => {
+    await p.open(STACK)
+    await p.settle()
+  },
+  'First open, slow answers': async (p) => {
+    await p.open(`${STACK}&${SLOW}`)
+    await p.settle()
+  },
+  Reopened: async (p) => {
+    await p.open(STACK)
+    await p.settle()
+    await p.open(`${STACK}&${SLOW}`, { isReopened: true })
+    await p.expect('document.querySelectorAll(".is-pending").length === 0', 'the last stack at once')
+    await p.settle()
+  },
+  Refresh: async (p) => {
+    await p.open(STACK)
+    await p.settle()
+    await p.refresh()
+  },
+  "PRs can't be read, then can": async (p) => {
+    await p.open(STACK)
+    await p.settle()
+    await p.refresh(`stage.fail['prs.get'] = 'no network'`)
+    await p.expect('document.querySelector("#status").dataset.tone === "warning"', 'a warning')
+    await p.expect('document.querySelector(".pr").textContent === "PR #303 draft"', 'the last PRs to stay')
+    await p.expect('document.querySelector("#status-text").scrollHeight <= 32', 'the whole warning in two lines')
+    await p.refresh('stage.fail = {}')
+  },
+  'PRs never read': async (p) => {
+    await p.open(`${STACK}&fail=prs.get`)
+    await p.settle()
+  },
+  "Nothing can be read, then it recovers by itself": async (p) => {
+    await p.open(`${STACK}&fail=stack.get`)
+    await p.settle()
+    await p.expect('!document.querySelector("#retry").hidden', 'a way to try again')
+    await p.js('stage.fail = {}')
+    await until(() => p.js('document.querySelector("#notice").hidden'), 'the retry')
+    await p.settle()
+  },
+  "Git can't be read on a refresh": async (p) => {
+    await p.open(STACK)
+    await p.settle()
+    await p.refresh(`stage.fail['stack.get'] = 'git is gone'`)
+    await p.expect('document.querySelectorAll(".row").length === 4', 'the last stack to stay')
+    await p.refresh('stage.fail = {}')
+  },
+  'Another workspace, then none on a stack': async (p) => {
+    await p.open(STACK)
+    await p.settle()
+    await p.js(`stage.focus('APP-42')`)
+    await p.settle()
+    await p.js('stage.focus(null)')
+    await p.settle()
+  },
+  'Long names': async (p) => {
+    await p.open(`${STACK}&twists=long-names&${SLOW}`)
+    await p.settle()
+    await p.expect('document.documentElement.scrollWidth <= innerWidth', 'nothing wider than the panel')
+    const isCut = '[...document.querySelectorAll(".branch")].every((name) => name.lastElementChild.getBoundingClientRect().right <= name.closest(".open").getBoundingClientRect().right)'
+    await p.expect(isCut, 'long names cut before their number')
+  },
+  'A refresh, scrolled, with a row open and focused': async (p) => {
+    await p.open(`${STACK}&twists=fourteen-branches`, { height: 420 })
+    await p.settle()
+    await p.js(`{ const button = document.querySelectorAll('.open')[7]; button.click(); button.focus(); scrollTo(0, 300) }`)
+    await sleep(400)
+    await p.restart()
+    await p.refresh()
+    await p.expect(`scrollY === 300 && document.activeElement === document.querySelectorAll('.open')[7]`, 'the same place and focus')
+    await p.open(`${STACK}&twists=fourteen-branches&${SLOW}`, { height: 420, isReopened: true })
+    await p.expect(`scrollY === 300 && document.querySelectorAll('.open')[7].ariaExpanded === 'true'`, 'the same place when reopened')
+    await p.settle()
+  },
+  'The theme changes': async (p) => {
+    await p.open(STACK)
+    await p.settle()
+    await p.js(`stage.setTheme('dark')`)
+    await sleep(300)
+  }
+}
+
+/** The one time rows do move: a branch lands, and the ones under it slide up. */
+async function landing(p, tab) {
+  await p.open(STACK)
+  await p.settle()
+  await p.restart()
+  await p.refresh(`stage.twists.add('bottom-landed')`)
+  const slide = await p.js('watched')
+  if (!slide.biggestStep) throw new Error("The rows didn't move, or this check can't see it")
+  if (Object.keys(slide.moved).some((name) => name.startsWith('#'))) throw new Error('The header moved')
+  await tab.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  await p.open(STACK)
+  await p.settle()
+  await p.refresh(`stage.twists.add('bottom-landed')`)
+  const calm = await p.js('watched')
+  if (calm.animations) throw new Error('Something was animated with reduced motion on')
+  await tab.send('Emulation.setEmulatedMedia', { features: [] })
+  return slide.biggestStep
+}
+
+/** The main states, as pictures: what each opens, and what's done before it's taken. */
+const SHOTS = {
+  'first-open': ['wait=60000,0,0', () => sleep(500)],
+  'git-only': ['wait=60,60000,60000', () => sleep(1000)],
+  stack: ['', (p) => p.settle()],
+  'row-open': ['', (p) => p.settle().then(() => p.js(`document.querySelectorAll('.open')[1].click()`)).then(() => sleep(400))],
+  'prs-failed': ['', (p) => p.settle().then(() => p.refresh(`stage.fail['prs.get'] = 'no network'`))],
+  'all-failed': ['fail=stack.get', (p) => p.settle()],
+  'long-names': ['twists=long-names', (p) => p.settle()],
+  'no-stack': ['stack=none', (p) => p.settle()]
+}
+
+async function takeShots(tab, p, width, dir) {
+  mkdirSync(dir, { recursive: true })
+  for (const theme of ['light', 'dark']) {
+    for (const [name, [query, prepare]] of Object.entries(SHOTS)) {
+      await p.open(`${query.includes('stack=') ? '' : `${STACK}&`}${query}&theme=${theme}`, { height: 380 })
+      await prepare(p)
+      const { data } = await tab.send('Page.captureScreenshot', { format: 'png' })
+      writeFileSync(join(dir, `${name}-${width}-${theme}.png`), Buffer.from(data, 'base64'))
+    }
+  }
+}
+
+const shotsAt = process.argv.indexOf('--shots')
+const { url, stop } = await serve()
+let failures = 0
+const results = await Promise.all(
+  WIDTHS.map((width) =>
+    withChrome(async (tab) => {
+      await tab.send('Page.enable')
+      await tab.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${watch})()` })
+      const p = player(tab, url, width)
+      const found = {}
+      for (const [name, play] of Object.entries(CASES)) {
+        try {
+          await play(p)
+          const { shift, moved } = await p.js('watched')
+          const parts = Object.entries(moved).map(([part, px]) => `${part} ${px}px`)
+          found[name] = shift || parts.length ? `${shift.toFixed(4)} (${parts.join(', ')})` : '0'
+        } catch (error) {
+          found[name] = error.message
+        }
+        if (found[name] !== '0') failures++
+      }
+      try {
+        found['A branch lands: the biggest step of its slide'] = `${await landing(p, tab)}px a frame`
+      } catch (error) {
+        failures++
+        found['A branch lands: the biggest step of its slide'] = error.message
+      }
+      if (shotsAt > 0) await takeShots(tab, p, width, process.argv[shotsAt + 1])
+      return found
+    })
+  )
+)
+stop()
+
+console.log(`\nLayout shift, by the panel's width\n\n| | ${WIDTHS.map((width) => `${width} px`).join(' | ')} |\n|---|${'---|'.repeat(WIDTHS.length)}`)
+for (const name of Object.keys(results[0])) console.log(`| ${name} | ${results.map((found) => found[name]).join(' | ')} |`)
+if (failures) {
+  console.error(`\n${failures} went wrong.`)
+  process.exitCode = 1
+}
