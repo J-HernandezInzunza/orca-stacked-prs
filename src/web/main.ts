@@ -2,6 +2,8 @@
 // loader.ts and lister.ts read through the plugin's worker, runner.ts runs Restack, Push and Update, page.ts and list-page.ts
 // work out what to show for all of that, and view.ts puts it on screen.
 import { ownership, type Claims } from '../stack-list'
+import { createAccounts } from './accounts'
+import { accountsPageOf } from './accounts-page'
 import { createCloser } from './closer'
 import { closingPageOf, REMOVE } from './closing-page'
 import { listPageOf } from './list-page'
@@ -18,6 +20,7 @@ const LONGEST = { timeoutMs: 120_000 }
 const HERE = 'here'
 const LIST = 'list'
 const CLOSING = 'closing'
+const ACCOUNTS = 'accounts'
 
 const memory = createMemory(ownStorage())
 /** Orca's focused workspace; undefined until it has said which. */
@@ -26,8 +29,9 @@ let focused: string | null | undefined
 let at = HERE
 /** What's on screen: the list, or the workspace or opened stack it shows. */
 let shown: string | null | undefined
-/** Where Back goes from the close-out page. */
+/** Where Back goes from the close-out page, and from Bitbucket and Jira. */
 let beforeClosing = HERE
+let beforeAccounts = HERE
 let loaded: Loaded = NOTHING
 /** Why the list stands in for the workspace's stack. It stays until the next workspace has been read. */
 let reason: string | null = null
@@ -43,6 +47,7 @@ function isListing(): boolean {
 
 function page(): Page {
   const closing = closer.now()
+  if (at === ACCOUNTS) return accountsPageOf(accounts.now(), Date.now())
   if (at === CLOSING && closing) return closingPageOf(closing, Date.now())
   if (isListing()) return listPageOf(lister.now(), Date.now(), { reason: at === HERE ? reason : null, current: currentStack() })
   return pageOf(loaded, Date.now(), runner.activityIn(workspace()))
@@ -55,7 +60,7 @@ function currentStack(): string | null | undefined {
 }
 
 function draw(): void {
-  const next = at === CLOSING ? CLOSING : isListing() ? LIST : loaded.workspace
+  const next = at === CLOSING || at === ACCOUNTS ? at : isListing() ? LIST : loaded.workspace
   if (next === shown) return view.draw(page())
   const wasList = shown === LIST
   shown = next
@@ -63,15 +68,27 @@ function draw(): void {
   view.enter(page(), memory.recallPlace(next ?? null))
   if (next === LIST) void lister.check()
   else if (wasList) lister.stop()
+  if (next === ACCOUNTS) accounts.check()
 }
 
 function go(where: string): void {
   if (at === CLOSING) closer.leave()
   at = where
   memory.rememberAt(focused ?? null, at)
-  // With the list up, the focused workspace is what's followed: it says where "you're here" goes.
-  loader.focus(at === HERE || at === LIST ? (focused ?? null) : at)
+  // With the list up, that's the focused workspace: it says where "you're here" goes.
+  loader.focus(followed())
   draw()
+  // Another account reads other PRs, and another team has other links.
+  if (accounts.takeChange()) refresh()
+}
+
+/** What the loader reads: an opened stack, or whatever is focused. */
+const followed = () => (stackIn(at) ? at : (focused ?? null))
+const refresh = () => (shown === LIST ? lister.refresh() : loader.refresh())
+
+function showAccounts(): void {
+  beforeAccounts = at
+  go(ACCOUNTS)
 }
 
 function closeOut({ key, repo }: Stack): void {
@@ -116,6 +133,15 @@ const closer = createCloser({
   show: () => draw()
 })
 
+const accounts = createAccounts({
+  readStatus: () => orca.plugin.request('bitbucket.status'),
+  connect: (account) => orca.plugin.request('bitbucket.connect', account),
+  disconnect: () => orca.plugin.request('bitbucket.disconnect'),
+  readTeam: () => orca.storage.get('jiraTeam'),
+  saveTeam: async (team) => void (await orca.storage.set('jiraTeam', team)),
+  show: () => draw()
+})
+
 const lister = createLister({
   async readList() {
     const [{ stacks, unmatched, noBase = [] }, claims] = await Promise.all([orca.plugin.request('stacks.list'), readClaims()])
@@ -128,13 +154,13 @@ const lister = createLister({
 })
 
 const view = createView({
-  refresh: () => (shown === CLOSING ? closer.recheck() : shown === LIST ? lister.refresh() : loader.refresh()),
+  refresh: () => (shown === CLOSING ? closer.recheck() : shown === ACCOUNTS ? accounts.check() : refresh()),
   openLink: (url) => void orca.shell?.openExternal(url),
   act(action) {
     const closing = closer.now()
     if (action === 'run') closing && runClosing(closing)
     else if (action === 'list') go(LIST)
-    else if (action === 'back') go(beforeClosing)
+    else if (action === 'back') go(at === ACCOUNTS ? beforeAccounts : beforeClosing)
     else withStack((stack) => {
       if (action === 'close-out') closeOut(stack)
       else if (action === 'push') void runner.push(workspace(), stack)
@@ -142,11 +168,16 @@ const view = createView({
     })
   },
   choose(choice) {
-    if (shown === CLOSING || choice.does === 'carry-on' || choice.does === 'delete-anyway') closer.choose(choice)
+    if (shown === ACCOUNTS) accounts.dismiss()
+    else if (shown === CLOSING || choice.does === 'carry-on' || choice.does === 'delete-anyway') closer.choose(choice)
     else withStack((stack) => runner.start(workspace(), stack, choice))
   },
   tick: (id, isOn) => (id === REMOVE ? closer.setRemove(isOn) : closer.tick(id, isOn)),
   press: (id) => closer.askAnyway(id),
+  showAccounts,
+  connect: accounts.connect,
+  disconnect: accounts.disconnect,
+  saveTeam: accounts.saveTeam,
   showList: () => go(LIST),
   openStack(key, repo) {
     const { view } = loaded
@@ -196,13 +227,15 @@ orca.on('workspace.changed', ({ context }) => {
   }
   // Close out may remove the focused workspace itself. What it did, and how to put it back, stays until someone leaves.
   if (closer.now()?.run) return void (focused = id)
+  // Nor does a half-typed token go because another workspace was looked at.
+  if (at === ACCOUNTS && focused !== undefined) return void (focused = id)
   // The panel comes back where it was closed. After that it follows the focus, whatever was opened from the list.
   const last = focused === undefined ? memory.recallAt() : null
   if (at === CLOSING) closer.leave()
   focused = id
   at = last?.workspace === id ? last.at : HERE
   memory.rememberAt(id, at)
-  loader.focus(at === HERE || at === LIST ? id : at)
+  loader.focus(followed())
 })
 
 /** Orca's browser clients give a page no storage, and even asking for it throws. */

@@ -1,5 +1,6 @@
 // Puts a page on screen by changing only what's different. Elements stay as long as their branch does, so focus, the scroll
 // position and open rows survive every read, and what does move slides there. The list of every stack is list-view.ts's.
+import { createAccountsView } from './accounts-view'
 import type { ButtonAction } from './buttons'
 import { createClosingView } from './closing-view'
 import { createListView } from './list-view'
@@ -16,6 +17,11 @@ export type Handlers = {
   /** On the close-out page: ticks a choice, or presses one that asks first. */
   tick(id: string, isOn: boolean): void
   press(id: string): void
+  /** Goes to the Bitbucket and Jira page, and what can be done there. */
+  showAccounts(): void
+  connect(email: string, token: string): Promise<boolean>
+  disconnect(): void
+  saveTeam(typed: string): Promise<boolean>
   /** Goes to the list of every stack. */
   showList(): void
   openStack(stack: string, repo?: string): void
@@ -35,17 +41,19 @@ export function createView(handlers: Handlers) {
   const subtitle = find<HTMLElement>('#subtitle')
   const refresh = find<HTMLButtonElement>('#refresh')
   const home = find<HTMLButtonElement>('#home')
-  const pages: Record<Page['place'], HTMLElement> = { stack: find('#branches'), list: find('#stacks'), closing: find('#closing') }
+  const settings = find<HTMLButtonElement>('#settings')
+  const pages: Record<Page['place'], HTMLElement> = { stack: find('#branches'), list: find('#stacks'), closing: find('#closing'), accounts: find('#accounts') }
+  /** The list has no buttons of its own. */
+  const bars: Partial<Record<Page['place'], HTMLElement>> = { stack: find('#actions'), closing: find('#closing-actions'), accounts: find('#accounts-actions') }
   const status = find<HTMLElement>('#status')
   const statusText = find<HTMLElement>('#status-text')
   const why = find<HTMLButtonElement>('#why')
   const reason = find<HTMLElement>('#reason')
   const stack = find<HTMLOListElement>('#stack')
   const notice = find<HTMLElement>('#notice')
-  const actions = find<HTMLElement>('#actions')
-  const closingActions = find<HTMLElement>('#closing-actions')
   const result = find<HTMLElement>('#result')
   const list = createListView({ open: handlers.openStack, showOlder: handlers.showOlder })
+  const accounts = createAccountsView(handlers)
   const closing = createClosingView({ tick: handlers.tick, press: handlers.press })
   const rows = createRows(stack, { leaving: find('#leaving'), make: () => copyOf('#row'), focus: focusRow })
 
@@ -61,15 +69,16 @@ export function createView(handlers: Handlers) {
   refresh.onclick = handlers.refresh
   home.onclick = handlers.showList
   find<HTMLButtonElement>('#retry').onclick = handlers.refresh
-  why.onclick = () => setOpen(reason, why, why.ariaExpanded !== 'true')
+  settings.onclick = handlers.showAccounts
+  why.onclick = () => (why.dataset.does === 'connect' ? handlers.showAccounts() : setOpen(reason, why, why.ariaExpanded !== 'true'))
   document.onclick = (event) => {
     const link = (event.target as Element).closest('a')
     if (!link) return
     event.preventDefault()
     if (link.href) handlers.openLink(link.href)
   }
-  actions.onclick = closingActions.onclick = (event) => {
-    const button = (event.target as Element).closest('button')
+  find<HTMLElement>('#top').onclick = (event) => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('button[data-action]')
     if (button && button.ariaDisabled !== 'true') handlers.act(button.dataset.action as ButtonAction)
   }
   result.onclick = (event) => {
@@ -102,15 +111,18 @@ export function createView(handlers: Handlers) {
     drawTitle(page)
     fill(subtitle, page.subtitle)
     drawStatus(page)
-    if (page.place !== 'list') drawActions(page.place === 'closing' ? closingActions : actions, page.buttons)
+    const bar = bars[page.place]
+    if (bar) drawActions(bar, page.buttons)
     drawResult(page.result)
-    home.classList.toggle('is-off', page.place === 'list')
-    actions.hidden = page.place !== 'stack'
-    closingActions.hidden = page.place !== 'closing'
+    // They share a place: the list is where the settings are found, and the way there from everywhere else.
+    home.hidden = page.place === 'list'
+    settings.hidden = !home.hidden
+    for (const [place, element] of Object.entries(bars)) element.hidden = place !== page.place
     for (const [place, element] of Object.entries(pages)) element.hidden = place !== page.place
     const isNotice = !Array.isArray(page.body) && page.body !== WAITING
     if (page.items) list.draw(page.items)
     if (page.closing) closing.draw(page.closing)
+    if (page.accounts) accounts.draw(page.accounts)
     if (page.place === 'stack') drawRows(isNotice ? [] : (page.body as Row[] | typeof WAITING), page.title !== shown || isWaiting)
     if (isNotice) drawNotice(page.body as Notice)
     // Its button goes with it, so whoever pressed that lands on the first branch.
@@ -141,13 +153,15 @@ export function createView(handlers: Handlers) {
     }
   }
 
-  function drawStatus({ status: { tone, text, reason: detail }, isBusy, isSettled }: Page): void {
+  function drawStatus({ status: { tone, text, reason: detail, canConnect }, isBusy, isSettled }: Page): void {
     setData(status, 'tone', tone)
     // Read out when something's wrong, not each time a minute passes.
     statusText.ariaLive = tone === 'neutral' ? 'off' : 'polite'
     if (statusText.textContent !== text) statusText.textContent = text
-    status.toggleAttribute('data-has-reason', !!detail)
-    if (detail) find('p', reason).textContent = detail
+    status.toggleAttribute('data-has-reason', !!detail || !!canConnect)
+    setData(why, 'does', canConnect ? 'connect' : 'explain')
+    why.textContent = canConnect ? 'Connect' : 'Why?'
+    if (detail && !canConnect) find('p', reason).textContent = detail
     else if (why.ariaExpanded === 'true') setOpen(reason, why, false)
     // Never disabled while it checks: that would drop the focus of whoever just pressed it.
     refresh.ariaBusy = String(isBusy)

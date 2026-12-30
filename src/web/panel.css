@@ -189,14 +189,14 @@ main { margin-top: 6px; }
 
 /* The close-out page. Room is kept for the longest summary, so what's under it stays put when a tick changes the words. */
 #closing-summary { height: 60px; margin-bottom: 8px; overflow: hidden; line-height: 20px; }
-#closing h2 { padding-top: 6px; font-size: 13px; font-weight: 600; line-height: 20px; }
+:is(#closing, #accounts) h2 { padding-top: 6px; font-size: 13px; font-weight: 600; line-height: 20px; }
 #closing h2.is-pending { --bar: 140px; }
 #closing p.text { color: var(--neutral); font-size: 12px; overflow-wrap: anywhere; }
 .why { color: var(--neutral); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .why:empty { display: none; }
-#closing .card { display: block; width: 100%; padding: 6px 10px 7px calc(var(--dot-at) + var(--dot) + 9px); }
-#closing .name, #closing .detail { display: block; }
-#closing .name { font-weight: 500; }
+:is(#closing, #accounts) .card { display: block; width: 100%; padding: 6px 10px 7px calc(var(--dot-at) + var(--dot) + 9px); }
+:is(#closing, #accounts) :is(.name, .detail) { display: block; }
+:is(#closing, #accounts) .name { font-weight: 500; }
 #closing .card .why { color: var(--warning); }
 .mark { --mark: var(--link); position: absolute; top: 11px; left: calc(var(--dot-at) - var(--dot) - 1px); }
 .mark::before { content: ""; display: block; box-sizing: border-box; width: 10px; height: 10px; border: 2px solid var(--mark); border-radius: 50%; transition: border-color var(--quick), background var(--quick); }
@@ -210,6 +210,20 @@ main { margin-top: 6px; }
 .press { height: 24px; margin-top: 4px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); border-radius: 6px; background: none; color: var(--danger); font-size: 12px; cursor: pointer; }
 .press[aria-disabled="true"] { border-color: var(--line); color: var(--neutral); cursor: default; }
 pre { margin-top: 4px; padding: 8px 10px; overflow-x: auto; border: 1px solid var(--line); border-radius: 7px; font: 12px/1.5 var(--orca-font-mono, monospace); user-select: text; }
+
+/* The Bitbucket and Jira page. What Bitbucket answers has two lines, whatever it is. */
+#accounts form { margin-bottom: 20px; }
+#accounts .card { margin: 8px 0 10px; }
+#accounts .detail { height: 36px; line-height: 18px; white-space: normal; }
+#accounts label { display: block; margin-top: 8px; font-size: 12px; font-weight: 500; line-height: 20px; }
+#accounts input { width: 100%; height: 30px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--page); color: inherit; font: inherit; }
+#accounts input:read-only { color: var(--neutral); }
+#accounts .actions { margin-top: 10px; }
+#accounts a { color: inherit; }
+.team { display: flex; gap: 8px; align-items: center; max-width: 320px; color: var(--neutral); }
+.team input { flex: 1; min-width: 0; }
+#team-note { height: 36px; margin-top: 6px; overflow: hidden; }
+#jira.is-refused #team-note { color: var(--danger); }
 
 /* Something on its way has the box it will have once it's read, with a bar in it. The bar shows only after a moment, so a
    fast answer has nothing to replace. */
@@ -239,7 +253,8 @@ pre { margin-top: 4px; padding: 8px 10px; overflow-x: auto; border: 1px solid va
   .actions button { padding: 0 2px; font-size: 12px; }
   .actions svg { display: none; }
   #closing-summary { height: 120px; }
-  #closing .detail { height: 36px; line-height: 18px; white-space: normal; }
+  #team-note { height: 54px; }
+  :is(#closing, #accounts) .detail { height: 36px; line-height: 18px; white-space: normal; }
   :root { --aside: 12px; }
   /* The ring says it; the words stay for screen readers. */
   .here { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }

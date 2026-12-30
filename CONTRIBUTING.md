@@ -83,8 +83,9 @@ won't tell you.
 | `loader.ts` | when each part of a stack is read, and what stays on screen meanwhile |
 | `lister.ts` | the same for the list of every stack |
 | `closer.ts` | closing a stack out: checking what would happen, then doing it one row at a time |
-| `page.ts`, `list-page.ts`, `closing-page.ts` | what a stack's page, the list and the close-out page show for what's been read, as plain data |
-| `view.ts`, `list-view.ts`, `closing-view.ts`, `panel.css`, `index.html` | put that on screen by changing only what differs |
+| `accounts.ts` | Bitbucket's account and the Jira team |
+| `page.ts`, `list-page.ts`, `closing-page.ts`, `accounts-page.ts` | what each page shows for what's been read, as plain data |
+| `view.ts`, `list-view.ts`, `closing-view.ts`, `accounts-view.ts`, `panel.css`, `index.html` | put that on screen by changing only what differs |
 | `parts.ts`, `rows.ts` | what every view draws with: words that fade, and rows that slide |
 | `buttons.ts`, `runner.ts`, `result.ts` | which actions can run, running one, and what it left to say |
 | `memory.ts` | what each workspace and the list last showed, and where the panel was, for when it's reopened |
