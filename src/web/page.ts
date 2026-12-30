@@ -3,7 +3,10 @@
 import { KNOWN_HOSTS, type PrInfo } from '../pr-host'
 import type { StackView } from '../protocol'
 import { buildRows, type Badge, type StackRowView } from '../tree'
+import { buttonsOf, type Button } from './buttons'
 import type { Loaded, Problem, Stack } from './loader'
+import type { Result } from './result'
+import { IDLE, type Activity } from './runner'
 
 export type Tone = Badge['tone']
 /** Stands for something on its way, so its place is kept until it's read. */
@@ -37,6 +40,10 @@ export type Page = {
   isBusy: boolean
   /** The branches, top of the stack first; or why there are none. */
   body: Row[] | typeof WAITING | Notice
+  /** What can be done with the stack; null without one. */
+  buttons: Button[] | typeof WAITING | null
+  /** What the last action left to say. */
+  result: Result | null
 }
 
 /** How long a check runs before the page says what it's still waiting for. */
@@ -44,17 +51,18 @@ const SLOW_MS = 8_000
 /** A check that's over sooner than this isn't worth changing the words for. */
 const NOTICED_MS = 500
 
-export function pageOf(loaded: Loaded, now: number): Page {
+export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE): Page {
   const { view } = loaded
   const status = statusOf(loaded, now)
   const isBusy = loaded.since !== null
+  const { result } = activity
   if (!view) {
     const problem = loaded.problems.git
     const title = problem ? 'Stacked PRs' : WAITING
     const body = problem ? { title: "Couldn't read the stack", text: problem.message ?? '', canRetry: true } : WAITING
-    return { title, ticketUrl: null, subtitle: problem ? null : WAITING, status, isBusy, body }
+    return { title, ticketUrl: null, subtitle: problem ? null : WAITING, status, isBusy, body, buttons: problem ? null : WAITING, result }
   }
-  if (view.kind !== 'stack') return { title: 'Stacked PRs', ticketUrl: null, subtitle: null, status, isBusy, body: noStack(view) }
+  if (view.kind !== 'stack') return { title: 'Stacked PRs', ticketUrl: null, subtitle: null, status, isBusy, body: noStack(view), buttons: null, result }
   const others = view.repos.filter((repo) => repo !== view.repo)
   return {
     title: view.key,
@@ -62,17 +70,19 @@ export function pageOf(loaded: Loaded, now: number): Page {
     subtitle: others.length ? `${view.repo} · also in ${others.join(', ')}` : view.repo,
     status,
     isBusy,
-    body: rowsOf(view, loaded, now)
+    body: rowsOf(view, loaded, now, activity),
+    buttons: buttonsOf({ stack: view, prs: loaded.prs, running: activity.running, isFetching: loaded.waitingFor.includes('origin') }),
+    result
   }
 }
 
-function rowsOf(stack: Stack, loaded: Loaded, now: number): Row[] {
+function rowsOf(stack: Stack, loaded: Loaded, now: number, { progress }: Activity): Row[] {
   const { prs, problems } = loaded
   const isWaiting = prs === null && !problems.prs
   // tree.ts takes null as "on their way" and holds back "in sync"; once they can't be read, git's word is all there is.
   const known = prs ?? (isWaiting ? null : { kind: 'unavailable' as const, reason: 'failed' as const })
   const entries = new Map(stack.entries.map((entry) => [entry.branch, entry]))
-  return buildRows(stack, known, {}).map((row) => {
+  return buildRows(stack, known, progress).map((row) => {
     const at = row.label.lastIndexOf('_')
     const base = { key: row.key, isCurrent: row.current, isFaded: row.faded, tone: row.tone ?? 'neutral' }
     if (row.isDefault) {
