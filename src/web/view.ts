@@ -44,7 +44,7 @@ export function createView(handlers: Handlers) {
   const settings = find<HTMLButtonElement>('#settings')
   const pages: Record<Page['place'], HTMLElement> = { stack: find('#branches'), list: find('#stacks'), closing: find('#closing'), accounts: find('#accounts') }
   /** The list has no buttons of its own. */
-  const bars: Partial<Record<Page['place'], HTMLElement>> = { stack: find('#actions'), closing: find('#closing-actions'), accounts: find('#accounts-actions') }
+  const bars: Partial<Record<Page['place'], HTMLElement>> = { stack: find<HTMLElement>('#actions'), closing: find<HTMLElement>('#closing-actions'), accounts: find<HTMLElement>('#accounts-actions') }
   const status = find<HTMLElement>('#status')
   const statusText = find<HTMLElement>('#status-text')
   const why = find<HTMLButtonElement>('#why')
