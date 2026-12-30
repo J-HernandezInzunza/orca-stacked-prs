@@ -16,9 +16,9 @@ const CHROMES = [
 
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
-/** The first truthy answer, asking for up to 15 s. */
-export async function until(ask, what) {
-  for (const end = Date.now() + 15_000; Date.now() < end; await sleep(50)) {
+/** The first truthy answer, asking for up to 15 s, or as long as it's given. */
+export async function until(ask, what, ms = 15_000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) {
     const answer = await Promise.resolve().then(ask).catch(() => null)
     if (answer) return answer
   }
@@ -38,8 +38,8 @@ export async function withChrome(use) {
   const running = spawn(chrome, ['--headless=new', '--no-first-run', '--hide-scrollbars', `--user-data-dir=${profile}`, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' })
   const exited = new Promise((done) => running.once('exit', done))
   try {
-    // Chrome picks a free port and writes it down.
-    const port = await until(() => readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0], 'Chrome to start')
+    // Chrome picks a free port and writes it down. On a cold machine its first start takes a while.
+    const port = await until(() => readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0], 'Chrome to start', 60_000)
     const page = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((target) => target.type === 'page'), "Chrome's tab")
     return await use(await connect(page.webSocketDebuggerUrl))
   } finally {
