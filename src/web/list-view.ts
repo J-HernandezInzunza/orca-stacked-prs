@@ -1,7 +1,7 @@
 // Puts the list of every stack on screen. A card's height comes from git alone, so nothing moves when its PRs arrive.
 import type { ListItem } from './list-page'
 import { WAITING } from './page'
-import { copyOf, fill, fillPill, find } from './parts'
+import { copyOf, fill, fillPill, find, setData } from './parts'
 import { arrowKeys, createRows } from './rows'
 
 type Card = Extract<ListItem, { kind: 'stack' }>
@@ -10,7 +10,7 @@ type Card = Extract<ListItem, { kind: 'stack' }>
 const STAND_INS = ['heading:waiting', 'waiting:1', 'waiting:2', 'waiting:3']
 const TEMPLATES: Record<ListItem['kind'], string> = { stack: '#card', heading: '#heading', older: '#older', note: '#note' }
 
-export function createListView(handlers: { open(stack: string): void; showOlder(isOpen: boolean): void }) {
+export function createListView(handlers: { open(stack: string, repo?: string): void; showOlder(isOpen: boolean): void }) {
   const list = find<HTMLElement>('#list')
   const focusRow = (row: Element | null | undefined, options?: FocusOptions) => row?.querySelector<HTMLElement>('.open')?.focus(options)
   let items: ListItem[] = []
@@ -19,9 +19,9 @@ export function createListView(handlers: { open(stack: string): void; showOlder(
 
   arrowKeys(list, (row) => focusRow(row))
   list.onclick = (event) => {
-    const button = (event.target as Element).closest<HTMLButtonElement>('.open')
+    const button = (event.target as Element).closest<HTMLButtonElement>('button')
     const item = items.find(({ key }) => key === button?.closest<HTMLElement>('.row')?.dataset.key)
-    if (item?.kind === 'stack') handlers.open(item.stack)
+    if (item?.kind === 'stack') handlers.open(item.stack, button?.dataset.repo)
     if (item?.kind === 'older') handlers.showOlder(!item.isOpen)
   }
 
@@ -29,7 +29,7 @@ export function createListView(handlers: { open(stack: string): void; showOlder(
     const heading = row.querySelector<HTMLElement>('h2')
     if (heading) return fill(heading, WAITING)
     row.classList.add('is-waiting')
-    for (const part of row.querySelectorAll<HTMLElement>('.name, .detail, .links .pill')) fill(part, WAITING)
+    row.querySelectorAll<HTMLElement>('.name, .detail, .links .pill').forEach((part) => fill(part, WAITING))
     const button = find<HTMLButtonElement>('.open', row)
     button.ariaLabel = 'Reading a stack'
     button.ariaDisabled = 'true'
@@ -52,9 +52,12 @@ export function createListView(handlers: { open(stack: string): void; showOlder(
     while (repos.children.length > card.repos.length) repos.lastElementChild!.remove()
     card.repos.forEach((repo, i) => {
       const line = (repos.children[i] ?? repos.appendChild(copyOf('#repo'))) as HTMLElement
+      setData(find('button', line), 'repo', repo.name)
       fill(find('.repo', line), repo.name)
       fill(find('.detail', line), repo.detail)
-      fillPill(find('.pill', line), repo.pill)
+      const pill = find<HTMLElement>('.pill', line)
+      fillPill(pill, repo.pill)
+      pill.title = repo.pill === WAITING ? '' : (repo.pill?.tooltip ?? '')
     })
   }
 

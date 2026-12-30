@@ -14,7 +14,7 @@ export type Handlers = {
   choose(step: Step): void
   /** Goes to the list of every stack. */
   showList(): void
-  openStack(stack: string): void
+  openStack(stack: string, repo?: string): void
   showOlder(isOpen: boolean): void
   /** A row was opened or closed. */
   toggled(open: string[]): void

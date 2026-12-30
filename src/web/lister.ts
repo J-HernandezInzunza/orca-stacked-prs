@@ -15,7 +15,7 @@ export type Listed = {
   prs: Record<string, ReadStatus>
   /** Why a stack's last PR read failed. What was read before that stays in `prs`. */
   unread: Record<string, PrsUnread>
-  /** The PRs the cards are grouped by. They change once a check is over, so a card moves once and not at every answer. */
+  /** The PRs the cards are grouped by. They change when someone comes to the list or presses Refresh, so no card moves by itself. */
   placedBy: Record<string, StackStatus>
   /** The stacks whose PRs are on their way. */
   waitingFor: string[]
@@ -57,7 +57,11 @@ export function createLister(deps: ListDeps) {
   /** Bumped by each check, so an answer that a newer check overtook is dropped. */
   let latest = 0
   let failures = 0
+  /** What the cards are grouped by next time. */
+  let nextPlaces = listed.placedBy
   let next: ReturnType<typeof setTimeout> | undefined
+  /** Git changed during a check: look once more after. */
+  let again = false
 
   function change(changes: Partial<Listed>): void {
     listed = { ...listed, ...changes }
@@ -80,7 +84,7 @@ export function createLister(deps: ListDeps) {
     }
     await readAll(mine, [...listed.waitingFor])
     if (mine !== latest) return
-    settle()
+    settle(isAsked)
   }
 
   function toRead({ stacks }: Found, isAsked: boolean): string[] {
@@ -109,17 +113,24 @@ export function createLister(deps: ListDeps) {
 
   const branchesOf = (key: string) => listed.found?.stacks.find((stack) => stack.key === key)?.branches.join() ?? ''
 
-  /** The check is over: the cards take their places, and stacks that are gone are forgotten. */
-  function settle(): void {
+  /** The check is over: stacks that are gone are forgotten, and after Refresh the cards take their places. */
+  function settle(isAsked: boolean): void {
     const isListed = ([key]: [string, unknown]) => !!listed.found?.stacks.some((stack) => stack.key === key)
     const prs = Object.fromEntries(Object.entries(listed.prs).filter(isListed))
     const unread = Object.fromEntries(Object.entries(listed.unread).filter(isListed))
-    change({ since: null, prs, unread, placedBy: Object.fromEntries(Object.entries(prs).map(([key, { status }]) => [key, status])) })
-    deps.remember(listed)
+    nextPlaces = Object.fromEntries(Object.entries(prs).map(([key, { status }]) => [key, status]))
+    change({ since: null, prs, unread, ...(isAsked && { placedBy: nextPlaces }) })
+    keep()
+    if (again) {
+      again = false
+      return void check(false)
+    }
     // The other reasons wait for the person.
     if (Object.values(unread).some(({ reason }) => !reason || reason === 'failed')) retry()
     else failures = 0
   }
+
+  const keep = () => deps.remember({ ...listed, placedBy: nextPlaces })
 
   function retry(): void {
     const wait = listTiming.retryMs[Math.min(failures++, listTiming.retryMs.length - 1)]
@@ -128,8 +139,15 @@ export function createLister(deps: ListDeps) {
 
   return {
     now: () => listed,
-    /** The list came on screen, or something about its workspaces changed. */
-    check: () => check(false),
+    /** The list is about to come on screen, so the cards can take their places. */
+    arrive(): void {
+      listed = { ...listed, placedBy: nextPlaces }
+    },
+    /** It's on screen, or something about its workspaces changed. */
+    async check(): Promise<void> {
+      if (listed.since === null) await check(false)
+      else again = true
+    },
     refresh(): void {
       if (listed.since !== null) return
       failures = 0
@@ -138,12 +156,13 @@ export function createLister(deps: ListDeps) {
     /** Opens or folds the older stacks. */
     showOlder(isOlderOpen: boolean): void {
       change({ isOlderOpen })
-      deps.remember(listed)
+      keep()
       if (isOlderOpen) void check(false)
     },
     /** The list went off screen: nothing more is read for it. */
     stop(): void {
       latest++
+      again = false
       clearTimeout(next)
       listed = { ...listed, since: null, waitingFor: [] }
     }

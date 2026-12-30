@@ -169,6 +169,18 @@ const CASES = {
     }
     await p.expect(`document.activeElement.closest('.row') !== null`, 'the focus to stay in the stack')
   },
+  'Another branch of the same stack, switched in a terminal': async (p) => {
+    await p.open(STACK)
+    await p.settle()
+    await sleep(1500)
+    await p.restart()
+    await p.js(`stage.twists.add('on-the-lowest')`)
+    const isFading = (row) => `document.querySelectorAll('.row')[${row}].querySelector('.here').getAnimations().some((fade) => fade.transitionProperty === 'opacity')`
+    await until(() => p.js(`document.querySelectorAll('.row')[2].matches('.is-current')`), 'the lowest branch to be the current one')
+    await p.expect(`${isFading(0)} && ${isFading(2)}`, "you're here to fade out on one branch and in on the other")
+    await sleep(500)
+    await p.expect(`getComputedStyle(document.querySelectorAll('.here')[2]).opacity === '1' && getComputedStyle(document.querySelectorAll('.here')[0]).visibility === 'hidden'`, "one you're here")
+  },
   'Restacked in a terminal': async (p) => {
     await p.open(STACK)
     await p.settle()
@@ -260,6 +272,7 @@ const CASES = {
     await p.expect(`${STACKS}.length === 6`, 'every recent stack')
     await p.expect(FITS, 'the pills to fit')
     await p.expect('document.documentElement.scrollWidth <= innerWidth', 'nothing wider than the panel')
+    await p.expect(`document.querySelector('.is-ready').previousElementSibling.dataset.key === 'heading:In progress'`, 'a finished stack to stay where it was read')
   },
   'The list, reopened, then refreshed': async (p) => {
     await p.open(LIST)
@@ -315,6 +328,13 @@ const CASES = {
     await p.js(`stage.stack = null`)
     await until(() => p.js(`document.querySelector('#title').textContent === 'All stacks'`), 'the list to come back')
     await p.settle()
+  },
+  "One repo's part of a stack, from the list": async (p) => {
+    await p.open(LIST)
+    await p.settle()
+    await p.js(`document.querySelector('[data-repo="catalog"]').click()`)
+    await p.settle()
+    await p.expect(`document.querySelector('#title').textContent === 'APP-42' && document.querySelector('#subtitle').textContent.startsWith('catalog')`, 'the stack in that repo')
   },
   'The theme changes': async (p) => {
     await p.open(STACK)

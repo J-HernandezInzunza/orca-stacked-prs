@@ -52,10 +52,13 @@ export type Deps = {
   show(loaded: Loaded): void
 }
 
-/** A stack opened from the list stands in for a workspace, under this name. */
-export const opened = (key: string) => `stack:${key}`
+/** A stack opened from the list, in one of its repos if that's what was pressed, stands in for a workspace under this name. */
+export const opened = (key: string, repo?: string) => ['stack:', key, repo && ` ${repo}`].filter(Boolean).join('')
 /** The stack that was opened, or null for a workspace of Orca's. */
-export const stackIn = (workspace: string | null | undefined) => (workspace?.startsWith('stack:') ? workspace.slice('stack:'.length) : null)
+export function stackIn(workspace: string | null | undefined): { key: string; repo?: string } | null {
+  const [, key, repo] = workspace?.match(/^stack:(\S+)(?: (.+))?$/) ?? []
+  return key ? { key, ...(repo && { repo }) } : null
+}
 
 /** `retryMs`: the waits after one failure, two, and so on. `ciMs`: how often PRs are read while a build runs. */
 export const timing = { retryMs: [5_000, 15_000, 60_000], ciMs: 30_000 }

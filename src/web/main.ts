@@ -36,13 +36,20 @@ function isListing(): boolean {
   return loaded.view ? loaded.view.kind !== 'stack' : shown === LIST && !loaded.problems.git
 }
 
-const page = () => (isListing() ? listPageOf(lister.now(), Date.now(), at === HERE ? reason : null) : pageOf(loaded, Date.now(), runner.activityIn(workspace())))
+const page = () => (isListing() ? listPageOf(lister.now(), Date.now(), { reason: at === HERE ? reason : null, current: currentStack() }) : pageOf(loaded, Date.now(), runner.activityIn(workspace())))
+
+/** The focused workspace's stack, or null without one. Undefined until it's read: Orca's own list can be behind git. */
+function currentStack(): string | null | undefined {
+  if (!loaded.view || loaded.workspace !== focused) return undefined
+  return loaded.view.kind === 'stack' ? loaded.view.key : null
+}
 
 function draw(): void {
   const next = isListing() ? LIST : loaded.workspace
   if (next === shown) return view.draw(page())
   const wasList = shown === LIST
   shown = next
+  if (next === LIST) lister.arrive()
   view.enter(page(), memory.recallPlace(next ?? null))
   if (next === LIST) void lister.check()
   else if (wasList) lister.stop()
@@ -51,7 +58,8 @@ function draw(): void {
 function go(where: string): void {
   at = where
   memory.rememberAt(focused ?? null, at)
-  if (at !== LIST) loader.focus(at === HERE ? (focused ?? null) : at)
+  // With the list up, the focused workspace is what's followed: it says where "you're here" goes.
+  loader.focus(at === HERE || at === LIST ? (focused ?? null) : at)
   draw()
 }
 
@@ -86,19 +94,17 @@ const view = createView({
   act: (action) => withStack((stack) => (action === 'push' ? runner.push(workspace(), stack) : runner.start(workspace(), stack, { does: action }))),
   choose: (choice) => withStack((stack) => runner.start(workspace(), stack, choice)),
   showList: () => go(LIST),
-  openStack(key) {
-    const isHere = lister.now().found?.stacks.some((stack) => stack.key === key && stack.focused)
-    go(isHere ? HERE : opened(key))
+  openStack(key, repo) {
+    const { view } = loaded
+    const isHere = key === currentStack() && (!repo || (view?.kind === 'stack' && view.repo === repo))
+    go(isHere ? HERE : opened(key, repo))
   },
   showOlder: lister.showOlder,
   toggled: (open) => memory.rememberPlace(workspace(), { open })
 })
 
 const loader = createLoader({
-  readStack(where) {
-    const key = stackIn(where)
-    return orca.plugin.request('stack.get', key ? { key } : {})
-  },
+  readStack: (where) => orca.plugin.request('stack.get', stackIn(where) ?? {}),
   readPrs: ({ key, repo }) => orca.plugin.request('prs.get', { key, repo }),
   readMark: (workspaceId) => orca.plugin.request('git.mark', { workspaceId }),
   fetchOrigin: ({ key, repo }) => orca.plugin.request('stack.fetch', { key, repo }),

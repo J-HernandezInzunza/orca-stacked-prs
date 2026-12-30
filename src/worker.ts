@@ -92,7 +92,7 @@ async function keyedStack(orca: OrcaWorkerApi, key: string, repo?: string): Prom
   const home = 'refused' in place ? await stackHome(orca, key, repo) : place
   if ('refused' in home) return { kind: 'gone', key }
   // git.mark is then asked for it under the web panel's name for an opened stack.
-  folders.set(`stack:${key}`, home.path)
+  folders.set(`stack:${key}${repo ? ` ${repo}` : ''}`, home.path)
   const stack = await discoverStack(runGit, home.path, key)
   if (stack.kind !== 'stack' || !stack.entries.length) return { kind: 'gone', key }
   return {

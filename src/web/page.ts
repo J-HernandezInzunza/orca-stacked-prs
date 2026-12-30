@@ -70,7 +70,7 @@ export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE): 
   if (!view) {
     const problem = loaded.problems.git
     // One opened from the list is known by name before it's read.
-    const title = stackIn(loaded.workspace) ?? (problem ? 'Stacked PRs' : WAITING)
+    const title = stackIn(loaded.workspace)?.key ?? (problem ? 'Stacked PRs' : WAITING)
     const body = problem ? { title: "Couldn't read the stack", text: problem.message ?? '', canRetry: true } : WAITING
     return { ...page, title, subtitle: problem ? null : WAITING, body, buttons: problem ? null : WAITING }
   }

@@ -42,13 +42,15 @@ test('a refresh leaves the PRs on the cards', () => {
 test('a stack in several repos has a line for each', () => {
   assert.deepEqual(card('APP-42').repos.map(({ name, detail, pill }) => [name, detail, ...texts([pill])]), [
     ['catalog', '1 branch', '1 open'],
-    ['dashboard', '2 branches, 1 not pushed', '1 open, 1 no PR']
+    ['dashboard', '2 branches, 1 not pushed', '1 open']
   ])
 })
 
 test('the focused stack is marked, and a finished one is green', () => {
   assert.equal(card('APP-51').isCurrent, true)
   assert.equal(card('APP-38').isReady, true)
+  const items = listPageOf(listed(), NOW, { reason: null, current: 'APP-57' }).items as ListItem[]
+  assert.deepEqual(items.flatMap((item) => (item.kind === 'stack' && item.isCurrent ? [item.stack] : [])), ['APP-57'], "git's word comes before Orca's")
 })
 
 test('older stacks show once they are opened', () => {
@@ -63,7 +65,7 @@ test('the status says how far a slow check is, and why PRs are missing', () => {
 })
 
 test('it says why it stands in for a stack, and when there are none', () => {
-  assert.equal(listPageOf(listed(), NOW, "develop isn't part of a stack").subtitle, "develop isn't part of a stack")
+  assert.equal(listPageOf(listed(), NOW, { reason: "develop isn't part of a stack", current: null }).subtitle, "develop isn't part of a stack")
   const none = listPageOf(listed({ found: { stacks: [], unmatched: [], noBase: [], claims: {} } }), NOW)
   assert.equal((none.body as Notice).title, 'No stacks')
 })

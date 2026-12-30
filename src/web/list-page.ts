@@ -26,8 +26,14 @@ export type ListItem = { key: string } & (
 
 const NO_STACKS = { title: 'No stacks', text: "Stacks are found by name, like PROJ-1_1 and PROJ-1_2, in Orca's repos on this machine.", canRetry: false }
 
-/** `reason` says why the list is showing when nobody asked for it, like a workspace that isn't on a stack. */
-export function listPageOf(listed: Listed, now: number, reason: string | null = null): Page {
+export type Around = {
+  /** Why the list is showing when nobody asked for it, like a workspace that isn't on a stack. */
+  reason: string | null
+  /** The focused workspace's stack, null without one; undefined when only the list itself can say. */
+  current: string | null | undefined
+}
+
+export function listPageOf(listed: Listed, now: number, { reason, current }: Around = { reason: null, current: undefined }): Page {
   const { found, problem, since } = listed
   const page = { place: 'list' as const, title: 'All stacks', ticketUrl: null, status: statusOf(listed, now), isBusy: since !== null, body: [], buttons: null, result: null }
   if (!found) {
@@ -36,16 +42,17 @@ export function listPageOf(listed: Listed, now: number, reason: string | null = 
   }
   const { stacks } = found
   const subtitle = reason ?? `${stacks.length} on this machine`
-  return stacks.length ? { ...page, subtitle, items: itemsOf(listed, now) } : { ...page, subtitle, items: [], body: NO_STACKS }
+  return stacks.length ? { ...page, subtitle, items: itemsOf(listed, now, current) } : { ...page, subtitle, items: [], body: NO_STACKS }
 }
 
-function itemsOf(listed: Listed, now: number): ListItem[] {
+function itemsOf(listed: Listed, now: number, current: Around['current']): ListItem[] {
   const { stacks, claims, noBase, unmatched } = listed.found!
   const { recent, older } = splitByAge(stacks, now)
   const { ready, inProgress, shared, notMine } = groupStacks(recent, listed.placedBy, claims)
   const olderGroups = groupStacks(older, listed.placedBy, claims)
   const group = (text: string, members: StackSummary[]): ListItem[] =>
-    members.length ? [{ key: `heading:${text}`, kind: 'heading', text }, ...members.map((stack) => cardOf(stack, listed, claims))] : []
+    members.length ? [{ key: `heading:${text}`, kind: 'heading', text }, ...members.map(card)] : []
+  const card = (stack: StackSummary) => cardOf(stack, listed, claims, current === undefined ? stack.focused : stack.key === current)
   const note = (key: string, text: string): ListItem => ({ key: `note:${key}`, kind: 'note', text })
   return [
     ...group('Ready to close out', ready),
@@ -54,7 +61,7 @@ function itemsOf(listed: Listed, now: number): ListItem[] {
     ...group('Not mine', notMine),
     ...(recent.length ? [] : [note('recent', `No stack has a workspace or a commit in the last ${RECENT_DAYS} days.`)]),
     ...(older.length ? [{ key: 'older', kind: 'older' as const, text: `${older.length} older ${older.length === 1 ? 'stack' : 'stacks'}`, isOpen: listed.isOlderOpen }] : []),
-    ...(listed.isOlderOpen ? Object.values(olderGroups).flat().map((stack) => cardOf(stack, listed, claims)) : []),
+    ...(listed.isOlderOpen ? Object.values(olderGroups).flat().map(card) : []),
     ...(noBase.length ? [note('base', `No base branch found on origin for ${noBase.join(', ')}, so its stacks aren't sorted by who wrote them. ${SET_BASE}`)] : []),
     ...(unmatched.length
       ? [note('email', `Your git email matches no commit in ${unmatched.join(', ')}, so its stacks aren't sorted by who wrote them. Add your other emails in Settings, under Stacked PRs.`)]
@@ -62,7 +69,7 @@ function itemsOf(listed: Listed, now: number): ListItem[] {
   ]
 }
 
-function cardOf(stack: StackSummary, listed: Listed, claims: Claims): ListItem {
+function cardOf(stack: StackSummary, listed: Listed, claims: Claims, isCurrent: boolean): ListItem {
   const owner = ownership(stack, claims)
   const isMine = owner === 'mine'
   // A failed read leaves the last PRs on the card; the status line says they're old.
@@ -73,14 +80,14 @@ function cardOf(stack: StackSummary, listed: Listed, claims: Claims): ListItem {
     key: `stack:${stack.key}`,
     kind: 'stack',
     stack: stack.key,
-    isCurrent: stack.focused,
+    isCurrent,
     isReady: isMine && readyToCloseOut(status),
     detail: [stackMeta(stack), ...(owner === 'shared' && stack.authors ? [splitLabel(stack.authors)] : [])].join(' · '),
     pills: isRead ? twoPills(statusBadges(status, isMine) ?? []) : [WAITING, WAITING],
     repos: parts.map(({ repo, branches, unpushed }) => {
       const own = (status as StackStatus | undefined)?.repos?.find((part) => part.repo === repo)
       const count = `${branches} ${branches === 1 ? 'branch' : 'branches'}`
-      return { name: repo, detail: unpushed ? `${count}, ${unpushed} not pushed` : count, pill: isRead ? onePill(statusBadges(own, false) ?? []) : WAITING }
+      return { name: repo, detail: unpushed ? `${count}, ${unpushed} not pushed` : count, pill: isRead ? firstPill(statusBadges(own, false) ?? []) : WAITING }
     })
   }
 }
@@ -91,6 +98,11 @@ const isWaiting = (listed: Listed) => listed.since !== null
 /** The first has the first place to itself, and the others share the second. */
 function twoPills([first, ...rest]: Badge[]): [Pill | null, Pill | null] {
   return [first ?? null, onePill(rest)]
+}
+
+/** A repo's line has room for one; pointing at it says the rest. */
+function firstPill(badges: Badge[]): Pill | null {
+  return badges.length ? { ...badges[0], tooltip: badges.map((badge) => badge.text).join(', ') } : null
 }
 
 function onePill(badges: Badge[]): Pill | null {
