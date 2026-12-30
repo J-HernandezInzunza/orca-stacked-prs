@@ -42,10 +42,11 @@ It's early, so expect rough edges. [Issues](https://github.com/J-HernandezInzunz
 | Press | When | What moves |
 |---|---|---|
 | **Restack** | You fixed a branch and want to ship just that | Only the branches above it, so the other PRs stay quiet |
-| **Update from develop** | You also want the latest `develop`, or the bottom PR merged | The whole stack; merged branches drop out |
+| **Update from base** | You also want the latest from the base branch, or the bottom PR merged | The whole stack; merged branches drop out |
 | **Push** | You've looked it over | Every branch that differs from origin, each with a lease |
 
-No `develop`? It uses `main` or `master`.
+The base is your repo's default branch: the first of `develop`, `main` or `master` that origin has. The button
+names it, so on `main` it reads **Update from main**.
 
 ### Conflicts, resolved
 
@@ -136,7 +137,7 @@ In **Settings → Stacked PRs**:
 <details>
 <summary>How a stack is read</summary>
 
-- `_1` targets the default branch (`develop`, else `main` or `master` on origin), and `_n` targets `_<n-1>`.
+- `_1` targets the default branch, the stack's base (`develop`, else `main` or `master` on origin), and `_n` targets `_<n-1>`.
 - When a parent has merged, the next branch falls through to the default branch, even if origin kept the
   merged one. A merged branch that got new commits is still a parent.
 - A branch counts as merged once the default branch has all its commits: through a merge, rebased under new
