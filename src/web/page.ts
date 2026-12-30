@@ -86,6 +86,7 @@ function rowsOf(stack: Stack, loaded: Loaded, now: number, { progress }: Activit
   const isWaiting = prs === null && !problems.prs
   // tree.ts takes null as "on their way" and holds back "in sync"; once they can't be read, git's word is all there is.
   const known = prs ?? (isWaiting ? null : { kind: 'unavailable' as const, reason: 'failed' as const })
+  const hasHost = problems.prs?.reason !== 'no-host'
   const entries = new Map(stack.entries.map((entry) => [entry.branch, entry]))
   const place = placesOf(stack, prs)
   return buildRows(stack, known, progress).map((row, i, all) => {
@@ -109,7 +110,7 @@ function rowsOf(stack: Stack, loaded: Loaded, now: number, { progress }: Activit
       title: isWaiting ? WAITING : (pr?.title ?? null),
       state: state ?? (isWaiting ? WAITING : null),
       detail,
-      ...linksOf(row, isWaiting, prs !== null),
+      ...linksOf(row, isWaiting, prs !== null, hasHost),
       more: [
         { term: 'State', text: row.badges.length ? row.badges.map((badge) => badge.text).join(', ') : WAITING },
         { term: 'Sits on', text: entry.parent ?? 'Unknown: the branch below is gone' },
@@ -148,11 +149,12 @@ function placesOf(stack: Stack, prs: Prs | null) {
 
 const SEVERITY: Tone[] = ['neutral', 'success', 'accent', 'warning', 'danger']
 
-function linksOf(row: StackRowView, isWaiting: boolean, isRead: boolean): Pick<Row, 'pr' | 'ci'> {
-  // A merged branch says so itself.
-  if (row.faded) return { pr: null, ci: null }
+function linksOf(row: StackRowView, isWaiting: boolean, isRead: boolean, hasHost: boolean): Pick<Row, 'pr' | 'ci'> {
+  // A merged branch says so itself, and without a PR host there's nothing to say.
+  if (row.faded || !hasHost) return { pr: null, ci: null }
   if (isWaiting) return { pr: WAITING, ci: WAITING }
-  if (row.pr) return { pr: row.pr, ci: row.ci }
+  // In its own column a number is enough.
+  if (row.pr) return { pr: { ...row.pr, text: row.pr.text.replace('PR ', '') }, ci: row.ci }
   return { pr: { text: isRead ? 'no PR' : 'PR not read', tone: 'neutral' }, ci: null }
 }
 

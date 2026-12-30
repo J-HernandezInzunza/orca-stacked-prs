@@ -96,7 +96,7 @@ const STACK = 'stack=APP-51'
 const FITS = `[...document.querySelectorAll('#actions button, #result')].every((part) => {
   const { left, right, bottom } = part.getBoundingClientRect()
   return left >= 0 && right <= innerWidth && bottom <= innerHeight && part.scrollWidth <= part.clientWidth
-}) && [...document.querySelectorAll('#actions span')].every((text) => text.scrollWidth <= text.clientWidth)`
+}) && [...document.querySelectorAll('#actions span, .links .pill')].every((text) => text.scrollWidth <= text.clientWidth)`
 const CASES = {
   'First open': async (p) => {
     await p.open(STACK)
@@ -123,7 +123,7 @@ const CASES = {
     await p.settle()
     await p.refresh(`stage.fail['prs.get'] = 'no network'`)
     await p.expect('document.querySelector("#status").dataset.tone === "warning"', 'a warning')
-    await p.expect('document.querySelector(".pr").textContent === "PR #303 draft"', 'the last PRs to stay')
+    await p.expect('document.querySelector(".pr").textContent === "#303 draft"', 'the last PRs to stay')
     await p.expect('document.querySelector("#status-text").scrollHeight <= 32', 'the whole warning in two lines')
     await p.refresh('stage.fail = {}')
   },

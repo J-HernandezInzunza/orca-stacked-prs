@@ -47,7 +47,7 @@ test('a branch says its worst state, and its number is kept apart from its name'
   const [top] = rows()
   assert.deepEqual([top.name, top.number], ['APP-51', '_3'])
   assert.equal(text(top.state), '1 behind')
-  assert.equal(text(top.pr), 'PR #303 draft')
+  assert.equal(text(top.pr), '#303 draft')
   assert.equal(text(top.ci), 'CI failed')
   assert.equal(top.title, 'APP-51_3')
 })
@@ -61,7 +61,7 @@ test("PRs that can't be read free their places, and the status says why", () => 
 test('old PRs that stay after a failure say how old they are', () => {
   const { status, body } = pageOf(loaded({ prsReadAt: NOW - 180_000, problems: { prs: { reason: 'failed' } } }), NOW)
   assert.equal(status.text, "Couldn't read PRs. Last read 3m ago.")
-  assert.equal(text((body as Row[])[0].pr), 'PR #303 draft')
+  assert.equal(text((body as Row[])[0].pr), '#303 draft')
 })
 
 test("a check says so only once it's noticed, then what it's still waiting for", () => {
