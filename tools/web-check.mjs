@@ -22,7 +22,7 @@ function watch() {
     for (const entry of list.getEntries()) watched.shift += entry.value
   }).observe({ type: 'layout-shift', buffered: true })
   const look = () => {
-    watched.animations = Math.max(watched.animations, document.getAnimations().filter((animation) => animation.playState === 'running').length)
+    watched.animations = Math.max(watched.animations, document.getAnimations().filter((animation) => animation.effect.getComputedTiming().duration > 1).length)
     for (const part of document.querySelectorAll(PARTS)) {
       if (!part.checkVisibility({ visibilityProperty: true })) {
         places.delete(part)
@@ -130,6 +130,8 @@ const CASES = {
     await p.open(`${STACK}&twists=long-names&${SLOW}`)
     await p.settle()
     await p.expect('document.documentElement.scrollWidth <= innerWidth', 'nothing wider than the panel')
+    const isCut = '[...document.querySelectorAll(".branch")].every((name) => name.lastElementChild.getBoundingClientRect().right <= name.closest(".open").getBoundingClientRect().right)'
+    await p.expect(isCut, 'long names cut before their number')
   },
   'A refresh, scrolled, with a row open and focused': async (p) => {
     await p.open(`${STACK}&twists=fourteen-branches`, { height: 420 })
@@ -158,6 +160,7 @@ async function landing(p, tab) {
   await p.restart()
   await p.refresh(`stage.twists.add('bottom-landed')`)
   const slide = await p.js('watched')
+  if (!slide.biggestStep) throw new Error("The rows didn't move, or this check can't see it")
   if (Object.keys(slide.moved).some((name) => name.startsWith('#'))) throw new Error('The header moved')
   await tab.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await p.open(STACK)

@@ -1,6 +1,8 @@
-// Records the web panel in Chrome on made-up stacks: `npm run web:record`. It writes each picture Chrome drew and
-// film.txt, which says how long each was up; ffmpeg makes the film from those.
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+// Records the web panel in Chrome on made-up stacks: `npm run web:record`. Chrome hands over each picture it drew and when,
+// and ffmpeg makes film.mp4 from them.
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openPanel, sleep, withChrome } from './chrome.mjs'
 import { serve } from './web-server.mjs'
@@ -8,7 +10,7 @@ import { serve } from './web-server.mjs'
 const OUT = process.argv[2] ?? join('.orca', 'web-film')
 
 const { url, stop } = await serve()
-rmSync(OUT, { recursive: true, force: true })
+const drawn = mkdtempSync(join(tmpdir(), 'stacked-prs-film-'))
 mkdirSync(OUT, { recursive: true })
 
 await withChrome(async (tab) => {
@@ -49,12 +51,13 @@ await withChrome(async (tab) => {
   const end = Date.now() / 1000
   const lines = pictures.map(({ at, data }, i) => {
     const file = `${String(i).padStart(4, '0')}.jpg`
-    writeFileSync(join(OUT, file), Buffer.from(data, 'base64'))
+    writeFileSync(join(drawn, file), Buffer.from(data, 'base64'))
     return `file '${file}'\nduration ${((pictures[i + 1]?.at ?? end) - at).toFixed(4)}`
   })
-  writeFileSync(join(OUT, 'film.txt'), `${lines.join('\n')}\n`)
-  console.log(`${pictures.length} pictures in ${OUT}. To make the film:
-
-  ffmpeg -f concat -i ${join(OUT, 'film.txt')} -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=60,format=yuv420p" ${join(OUT, 'film.mp4')}`)
+  writeFileSync(join(drawn, 'film.txt'), `${lines.join('\n')}\n`)
 })
+const film = join(OUT, 'film.mp4')
+execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-i', join(drawn, 'film.txt'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=60,format=yuv420p', '-movflags', '+faststart', film], { stdio: 'inherit' })
+rmSync(drawn, { recursive: true, force: true })
+console.log(film)
 stop()

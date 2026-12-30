@@ -56,8 +56,8 @@ main { margin-top: 6px; }
 /* Rows on their way out, over the place they had. */
 #leaving { position: relative; }
 #leaving .row { position: absolute; left: 0; right: 0; }
-#stack { position: relative; padding: 0; list-style: none; }
-.row { --tone: var(--neutral); position: relative; padding: 4px 0 4px 20px; }
+#stack { position: relative; padding: 0; }
+.row { --tone: var(--neutral); position: relative; padding: 4px 0 4px 20px; list-style: none; }
 .row[data-tone="success"] { --tone: var(--success); }
 .row[data-tone="accent"] { --tone: var(--accent); }
 .row[data-tone="warning"] { --tone: var(--warning); }
@@ -82,6 +82,7 @@ main { margin-top: 6px; }
 .name, .number, .detail { height: var(--row-line); line-height: var(--row-line); }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .number { flex: none; }
+.number:empty { display: none; }
 /* The state has a column, so the detail beside it doesn't move when the state comes in. */
 .about { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; align-items: center; min-width: 0; }
 .state { justify-self: start; }
@@ -131,5 +132,7 @@ main { margin-top: 6px; }
 .is-still * { transition: none !important; animation: none !important; }
 @media (prefers-reduced-motion: reduce) {
   *, ::before { transition: none !important; }
+  /* What waits a moment to show still does; it just doesn't fade. */
+  * { animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
   .icon-button.turning svg { animation: none; opacity: 0.4; }
 }

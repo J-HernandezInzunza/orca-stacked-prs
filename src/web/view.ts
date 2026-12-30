@@ -35,6 +35,7 @@ export function createView(handlers: Handlers) {
   const isCalm = () => isStill || reducedMotion.matches
   /** The stack on screen; another one takes over its rows in place, by position. */
   let shown: Slot<string> = WAITING
+  const rowsShown = () => Array.from(stack.children) as HTMLElement[]
 
   refresh.onclick = handlers.refresh
   find<HTMLButtonElement>('#retry').onclick = handlers.refresh
@@ -57,10 +58,10 @@ export function createView(handlers: Handlers) {
   // Tab goes through everything; the arrows go from branch to branch.
   stack.onkeydown = (event) => {
     const step = { ArrowUp: -1, ArrowDown: 1 }[event.key]
-    const row = (event.target as Element).closest('.row')
+    const row = (event.target as Element).closest<HTMLElement>('.row')
     if (!step || !row) return
     event.preventDefault()
-    const rows = [...stack.children]
+    const rows = rowsShown()
     focusRow(rows[rows.indexOf(row) + step])
   }
 
@@ -120,9 +121,9 @@ export function createView(handlers: Handlers) {
   function drawRows(body: Row[] | typeof WAITING, isOther: boolean): void {
     const isWaiting = body === WAITING
     const keys = isWaiting ? Array.from({ length: STAND_INS }, (_, i) => `waiting:${i}`) : body.map((row) => row.key)
-    const before = [...stack.children] as HTMLElement[]
+    const before = rowsShown()
     if (before.map((row) => row.dataset.key).join() !== keys.join()) arrange(before, keys, isOther)
-    if (isWaiting) for (const row of stack.children) drawStandIn(row as HTMLElement)
+    if (isWaiting) rowsShown().forEach(drawStandIn)
     else body.forEach((row, i) => drawRow(stack.children[i] as HTMLElement, row))
   }
 
