@@ -1,7 +1,7 @@
 // Closes a stack out: checks what would happen, then does it one thing at a time, so each shows where it stands. The worker
 // checks every step again before it deletes anything. No DOM; every change goes out through `show`.
 import type { CliResult } from '../orca-cli'
-import type { DeleteResult } from '../cleanup'
+import { restoreCommand, type DeleteResult } from '../cleanup'
 import type { CloseOutPlan } from '../closeout'
 import { anyway, closedOutCompletely, copyKey, optKey, releaseKey, removes, willDelete, type CloseOutRun, type RowRun } from '../closeout-view'
 import type { CheckStep, CloseOutCheck, CloseOutView, DeleteCopy } from '../protocol'
@@ -132,7 +132,7 @@ export function createCloser(deps: CloserDeps) {
       return result.message
     }
     task.rows[task.key] = 'done'
-    if ('restore' in result && result.restore) run.restores.push({ repo: task.repo, command: result.restore })
+    if ('restore' in result && result.restore) addRestore(run, task.repo, result.restore)
     show()
     return null
   }
@@ -205,7 +205,17 @@ export function createCloser(deps: CloserDeps) {
     resume(left: Closing): void {
       const wasRunning = left.run?.status === 'running'
       const result = wasRunning ? halted('Close out stopped', 'The panel was closed. Everything marked done is done.') : left.result
-      closing = { ...left, since: null, doing: null, result, run: left.run && { ...left.run, status: wasRunning ? 'stopped' : left.run.status } }
+      const over = (rows: Record<string, RowRun>) => Object.fromEntries(Object.entries(rows).filter(([, row]) => row !== 'running'))
+      const run = left.run && {
+        ...left.run,
+        status: wasRunning ? ('stopped' as const) : left.run.status,
+        workspaces: over(left.run.workspaces),
+        releases: over(left.run.releases),
+        copies: over(left.run.copies)
+      }
+      // The delete it was on may have gone through after the panel closed, and then nothing else would say how to undo it.
+      if (left.run && run) for (const { repo, command } of onTheWay(planOf(left), left.run)) addRestore(run, repo, command)
+      closing = { ...left, since: null, doing: null, result, run }
       deps.show()
     },
     /** Checks again, unless it's done. */
@@ -267,6 +277,20 @@ function merge<T>(before: T[], after: T[], keyOf: (item: T) => string, isDone: (
     return next ?? (isDone(item) ? item : [])
   })
   return [...kept, ...left.values()]
+}
+
+function addRestore(run: CloseOutRun, repo: string, command: string): void {
+  if (!run.restores.some((restore) => restore.command === command && restore.repo === repo)) run.restores = [...run.restores, { repo, command }]
+}
+
+/** What would put back the copies that were being deleted. */
+function onTheWay(plan: Plan | null, run: CloseOutRun): CloseOutRun['restores'] {
+  return (plan?.branches ?? []).flatMap((branch) =>
+    (['local', 'origin'] as const).flatMap((side) => {
+      const copy = branch[side]
+      return run.copies[copyKey(branch, side)] === 'running' && 'tip' in copy ? [{ repo: branch.repo, command: restoreCommand(branch.branch, side, copy.tip) }] : []
+    })
+  )
 }
 
 const halted = (title: string, line: string): Result => ({ tone: 'danger', title, lines: [line], choices: [{ does: 'carry-on', label: 'Check again and carry on' }] })
