@@ -9,6 +9,7 @@
     "validate": "orca plugin validate .",
     "shots": "node tools/shots.mjs",
     "web": "node tools/web-server.mjs",
+    "practice": "node tools/practice.mjs",
     "web:check": "node tools/web-check.mjs",
     "web:record": "node tools/web-record.mjs"
   },

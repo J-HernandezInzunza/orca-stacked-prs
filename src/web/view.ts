@@ -14,6 +14,8 @@ export type Handlers = {
 }
 
 const QUICK = 160
+/** How long the stand-ins take to show (panel.css): an answer before that has nothing to replace. */
+const UNSEEN = 150
 const PUT_AWAY: Step = { does: 'dismiss' }
 /** How many rows stand in for a stack that hasn't been read. */
 const STAND_INS = 3
@@ -42,6 +44,7 @@ export function createView(handlers: Handlers) {
   const isCalm = () => isStill || reducedMotion.matches
   /** The stack on screen; another one takes over its rows in place, by position. */
   let shown: Slot<string> = WAITING
+  let waitingSince = performance.now()
   let shownResult: Result | null = null
   const rowsShown = () => Array.from(stack.children) as HTMLElement[]
 
@@ -86,7 +89,24 @@ export function createView(handlers: Handlers) {
     focusRow(rows[rows.indexOf(row) + step])
   }
 
+  /** Draws at once, with nothing moving or fading. */
+  function drawStill(page: Page): void {
+    isStill = true
+    document.body.classList.add('is-still')
+    show(page)
+    // The styles have to land before motion is allowed again, or it starts from the old ones.
+    void document.body.offsetHeight
+    document.body.classList.remove('is-still')
+    isStill = false
+  }
+
   function draw(page: Page): void {
+    const isQuick = shown === WAITING && page.title !== WAITING && performance.now() - waitingSince < UNSEEN
+    if (isQuick) drawStill(page)
+    else show(page)
+  }
+
+  function show(page: Page): void {
     drawTitle(page)
     fill(subtitle, page.subtitle)
     drawStatus(page)
@@ -98,6 +118,7 @@ export function createView(handlers: Handlers) {
     // Its button goes with it, so whoever pressed that lands on the first branch.
     else if (notice.contains(document.activeElement)) focusRow(stack.firstElementChild)
     notice.hidden = !isNotice
+    if (page.title === WAITING && shown !== WAITING) waitingSince = performance.now()
     shown = page.title
   }
 
@@ -190,7 +211,9 @@ export function createView(handlers: Handlers) {
   function arrange(before: HTMLElement[], keys: string[], isOther: boolean): void {
     const tops = new Map(before.map((row) => [row, row.offsetTop]))
     const byKey = new Map(before.map((row) => [row.dataset.key, row]))
-    const after = keys.map((key, i) => (isOther ? before[i] : byKey.get(key)) ?? newRow())
+    // Another stack takes over the rows by position. The base's is laid out its own way, so it's never one of them.
+    const sameKind = (row: HTMLElement | undefined, key: string) => (row?.classList.contains('is-base') === key.startsWith('default:') ? row : undefined)
+    const after = keys.map((key, i) => (isOther ? sameKind(before[i], key) : byKey.get(key)) ?? newRow())
     after.forEach((row, i) => {
       if (row.dataset.key !== keys[i] && isOther) closeRow(row)
       row.dataset.key = keys[i]
@@ -227,7 +250,9 @@ export function createView(handlers: Handlers) {
 
   function drawStandIn(row: HTMLElement): void {
     row.className = 'row is-waiting'
-    setData(row, 'tone', 'neutral')
+    setData(row, 'link', 'apart')
+    // Its title's place depends on the name, so there's none to hold yet.
+    fill(find('.title', row), null)
     for (const part of ['.name', '.detail', '.state', '.pr', '.ci']) fill(find(part, row), WAITING)
     fill(find('.number', row), null)
     setButton(row, 'Reading a branch', null)
@@ -238,12 +263,14 @@ export function createView(handlers: Handlers) {
     element.classList.toggle('is-current', row.isCurrent)
     element.classList.toggle('is-faded', row.isFaded)
     element.classList.toggle('is-base', row.isBase)
-    setData(element, 'tone', row.tone)
+    element.classList.toggle('is-off', row.isOff)
+    setData(element, 'link', row.link)
     const button = find<HTMLButtonElement>('.open', element)
     button.ariaCurrent = row.isCurrent ? 'true' : null
     button.title = row.name + row.number
     fill(find('.name', element), row.name)
     fill(find('.number', element), row.number)
+    fill(find('.title', element), row.title)
     fill(find('.detail', element), row.detail)
     drawPill(find('.state', element), row.state)
     drawPill(find('.pr', element), row.pr)
@@ -317,12 +344,8 @@ export function createView(handlers: Handlers) {
     /** Puts back a page as it was left, at once: the same rows open, at the same place. */
     restore(page: Page, place: { open: string[]; scroll: number }): void {
       open = new Set(place.open)
-      isStill = true
-      document.body.classList.add('is-still')
-      draw(page)
+      drawStill(page)
       scrollTo({ top: place.scroll, behavior: 'instant' })
-      document.body.classList.remove('is-still')
-      isStill = false
     }
   }
 }

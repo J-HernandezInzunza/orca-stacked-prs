@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
 import type { PrsView } from '../protocol'
+import type { StackEntry } from '../stack'
 import { showcase } from '../testing/showcase'
 import { NOTHING, type Loaded, type Prs, type Stack } from './loader'
 import { ago, pageOf, WAITING, type Notice, type Row } from './page'
@@ -46,9 +47,9 @@ test('a branch says its worst state, and its number is kept apart from its name'
   const [top] = rows()
   assert.deepEqual([top.name, top.number], ['APP-51', '_3'])
   assert.equal(text(top.state), '1 behind')
-  assert.equal(text(top.pr), 'PR #303 draft')
+  assert.equal(text(top.pr), '#303 draft')
   assert.equal(text(top.ci), 'CI failed')
-  assert.equal(top.tone, 'danger')
+  assert.equal(top.title, 'APP-51_3')
 })
 
 test("PRs that can't be read free their places, and the status says why", () => {
@@ -60,7 +61,7 @@ test("PRs that can't be read free their places, and the status says why", () => 
 test('old PRs that stay after a failure say how old they are', () => {
   const { status, body } = pageOf(loaded({ prsReadAt: NOW - 180_000, problems: { prs: { reason: 'failed' } } }), NOW)
   assert.equal(status.text, "Couldn't read PRs. Last read 3m ago.")
-  assert.equal(text((body as Row[])[0].pr), 'PR #303 draft')
+  assert.equal(text((body as Row[])[0].pr), '#303 draft')
 })
 
 test("a check says so only once it's noticed, then what it's still waiting for", () => {
@@ -82,4 +83,44 @@ test('a workspace without a stack says why', () => {
 
 test('ages are short', () => {
   assert.deepEqual([0, 59, 60 * 3, 60 * 60 * 5, 60 * 60 * 50].map((seconds) => ago(NOW - seconds * 1000, NOW)), ['just now', 'just now', '3m ago', '5h ago', '2d ago'])
+})
+
+/** Each branch's place, top first: `off` when it stands aside, and its link to the one below. */
+function places(...changes: Partial<StackEntry>[]) {
+  const entries = stack.entries.map((entry, i) => ({ ...entry, behind: 0, ...changes[i] }))
+  return rows({ view: { ...stack, entries } }).slice(0, -1).map((row) => `${row.isOff ? 'off ' : ''}${row.link}`)
+}
+
+test('every branch on the one below: all joined', () => {
+  assert.deepEqual(places(), ['joined', 'joined', 'joined'])
+})
+
+test('a branch behind the one below stands aside, with its link gone', () => {
+  assert.deepEqual(places({}, {}, { behind: 1 }), ['off broken', 'joined', 'joined'])
+})
+
+test('what sits on it goes along, still joined to it', () => {
+  assert.deepEqual(places({}, { behind: 1 }), ['off joined', 'off broken', 'joined'])
+})
+
+test('a branch whose parent is gone stands aside', () => {
+  const lost = places({}, {}, { parent: null, parentReason: 'missing' })
+  assert.deepEqual(lost.filter((place) => place.startsWith('off')), ['off broken'])
+})
+
+test('the base moving on breaks the lowest link, and nothing stands aside', () => {
+  assert.deepEqual(places({ behind: 4 }), ['joined', 'joined', 'broken'])
+})
+
+test('two branches on the same one: the upper says what it sits on', () => {
+  const [top] = rows({ view: { ...stack, entries: stack.entries.map((entry, i) => (i === 2 ? { ...entry, behind: 0, parent: 'APP-51_1' } : entry)) } })
+  assert.deepEqual([top.key, top.link, top.isOff], ['APP-51_3', 'apart', false])
+  assert.match(top.detail, /^on APP-51_1/)
+})
+
+test("what an action left to say shows on its own stack only", () => {
+  const result = { tone: 'success' as const, title: 'Restacked', lines: [], choices: [] }
+  const activity = (key: string) => ({ key, running: null, progress: {}, result })
+  assert.equal(pageOf(loaded(), NOW, activity('APP-51')).result, result)
+  assert.equal(pageOf(loaded(), NOW, activity('APP-42')).result, null)
 })

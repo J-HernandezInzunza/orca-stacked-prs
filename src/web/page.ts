@@ -2,9 +2,9 @@
 // badge, which tone) are tree.ts's, shared with the components panel.
 import { KNOWN_HOSTS, type PrInfo } from '../pr-host'
 import type { StackView } from '../protocol'
-import { buildRows, type Badge, type StackRowView } from '../tree'
+import { buildRows, parentLost, type Badge, type StackRowView } from '../tree'
 import { buttonsOf, type Button } from './buttons'
-import type { Loaded, Problem, Stack } from './loader'
+import type { Loaded, Problem, Prs, Stack } from './loader'
 import type { Result } from './result'
 import { IDLE, type Activity } from './runner'
 
@@ -22,7 +22,12 @@ export type Row = {
   isCurrent: boolean
   isFaded: boolean
   isBase: boolean
-  tone: Tone
+  /** It, or a branch it sits on, isn't on the one below: its card stands aside. */
+  isOff: boolean
+  /** Whether it's joined to the card under it: `apart` when it sits on another one, or on nothing here. */
+  link: 'joined' | 'broken' | 'apart'
+  /** Its PR's title, where there's room for it. */
+  title: Slot<string>
   state: Slot<Pill>
   detail: string
   pr: Slot<Pill>
@@ -55,7 +60,8 @@ export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE): 
   const { view } = loaded
   const status = statusOf(loaded, now)
   const isBusy = loaded.since !== null
-  const { result } = activity
+  // What an action left to say is about its own stack, and so are the choices it offers.
+  const result = view?.kind === 'stack' && view.key === activity.key ? activity.result : null
   if (!view) {
     const problem = loaded.problems.git
     const title = problem ? 'Stacked PRs' : WAITING
@@ -81,27 +87,31 @@ function rowsOf(stack: Stack, loaded: Loaded, now: number, { progress }: Activit
   const isWaiting = prs === null && !problems.prs
   // tree.ts takes null as "on their way" and holds back "in sync"; once they can't be read, git's word is all there is.
   const known = prs ?? (isWaiting ? null : { kind: 'unavailable' as const, reason: 'failed' as const })
+  const hasHost = problems.prs?.reason !== 'no-host'
   const entries = new Map(stack.entries.map((entry) => [entry.branch, entry]))
-  return buildRows(stack, known, progress).map((row) => {
+  const place = placesOf(stack, prs)
+  return buildRows(stack, known, progress).map((row, i, all) => {
     const at = row.label.lastIndexOf('_')
-    const base = { key: row.key, isCurrent: row.current, isFaded: row.faded, tone: row.tone ?? 'neutral' }
+    const base = { key: row.key, isCurrent: row.current, isFaded: row.faded, ...place(row.key, all[i + 1]?.key) }
     if (row.isDefault) {
       const checked = stack.fetchedAt === null ? 'not fetched yet' : `fetched ${ago(stack.fetchedAt, now)}`
-      return { ...base, isBase: true, name: row.label, number: '', state: { text: 'base', tone: 'neutral' }, detail: checked, pr: null, ci: null, more: [] }
+      return { ...base, isBase: true, name: row.label, number: '', title: null, state: { text: 'base', tone: 'neutral' }, detail: checked, pr: null, ci: null, more: [] }
     }
     const entry = entries.get(row.key)!
     const pr = prs?.byBranch[row.key]
     const [state, ...rest] = [...row.badges].sort((a, b) => SEVERITY.indexOf(b.tone) - SEVERITY.indexOf(a.tone))
     // Its own column says there's no PR.
-    const detail = [...rest.map((badge) => badge.text), row.detail.replace(/( · )?no PR$/, '')].filter(Boolean).join(' · ')
+    const elsewhere = base.link === 'apart' && entry.parent ? [`on ${entry.parent}`] : []
+    const detail = [...elsewhere, ...rest.map((badge) => badge.text), row.detail.replace(/( · )?no PR$/, '')].filter(Boolean).join(' · ')
     return {
       ...base,
       isBase: false,
       name: row.label.slice(0, at),
       number: row.label.slice(at),
+      title: isWaiting ? WAITING : (pr?.title ?? null),
       state: state ?? (isWaiting ? WAITING : null),
       detail,
-      ...linksOf(row, isWaiting, prs !== null),
+      ...linksOf(row, isWaiting, prs !== null, hasHost),
       more: [
         { term: 'State', text: row.badges.length ? row.badges.map((badge) => badge.text).join(', ') : WAITING },
         { term: 'Sits on', text: entry.parent ?? 'Unknown: the branch below is gone' },
@@ -114,13 +124,38 @@ function rowsOf(stack: Stack, loaded: Loaded, now: number, { progress }: Activit
   })
 }
 
+/**
+ * Where each branch stands, as in the plugin's logo: joined to the one below through their dots, or aside with the link
+ * gone. A branch comes off the stack when it's behind its parent or its parent is gone, and takes what sits on it along.
+ * The base moving on breaks the lowest link too, but the stack itself is fine, so nothing stands aside for that.
+ */
+function placesOf(stack: Stack, prs: Prs | null) {
+  const entries = new Map(stack.entries.map((entry) => [entry.branch, entry]))
+  const isBehind = (branch: string) => {
+    const entry = entries.get(branch)
+    return !!entry && !entry.inDefault && ((entry.behind ?? 0) > 0 || parentLost(entry, prs?.byBranch[branch]))
+  }
+  const isOff = (branch: string | null): boolean => {
+    const entry = branch === null ? undefined : entries.get(branch)
+    if (!entry || entry.inDefault) return false
+    const isOnBase = entry.parent !== null && entry.parent === stack.defaultBranch
+    return (isBehind(entry.branch) && !isOnBase) || isOff(entry.parent)
+  }
+  return (branch: string, below: string | undefined): Pick<Row, 'isOff' | 'link'> => {
+    const parent = entries.get(branch)?.parent
+    const isNext = !!parent && (below === parent || below === `default:${parent}`)
+    return { isOff: isOff(branch), link: isBehind(branch) ? 'broken' : isNext ? 'joined' : 'apart' }
+  }
+}
+
 const SEVERITY: Tone[] = ['neutral', 'success', 'accent', 'warning', 'danger']
 
-function linksOf(row: StackRowView, isWaiting: boolean, isRead: boolean): Pick<Row, 'pr' | 'ci'> {
-  // A merged branch says so itself.
-  if (row.faded) return { pr: null, ci: null }
+function linksOf(row: StackRowView, isWaiting: boolean, isRead: boolean, hasHost: boolean): Pick<Row, 'pr' | 'ci'> {
+  // A merged branch says so itself, and without a PR host there's nothing to say.
+  if (row.faded || !hasHost) return { pr: null, ci: null }
   if (isWaiting) return { pr: WAITING, ci: WAITING }
-  if (row.pr) return { pr: row.pr, ci: row.ci }
+  // In its own column a number is enough.
+  if (row.pr) return { pr: { ...row.pr, text: row.pr.text.replace('PR ', '') }, ci: row.ci }
   return { pr: { text: isRead ? 'no PR' : 'PR not read', tone: 'neutral' }, ci: null }
 }
 
