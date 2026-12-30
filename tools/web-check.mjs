@@ -17,7 +17,7 @@ const SLOW = 'wait=1200,2500,2500'
  * aside slides on purpose, so that's kept apart, by branch: its steps, and what's in the card is measured from the card.
  */
 function watch() {
-  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
+  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, #accounts h2, #accounts input, #accounts label, #accounts button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
   const places = new WeakMap()
   const watched = { shift: 0, shifted: [], moved: {}, slides: {}, biggestStep: 0, animations: 0 }
   const asides = new Map()
@@ -96,7 +96,7 @@ function player(tab, url, width) {
 
 const STACK = 'stack=APP-51'
 /** Runs in the page: the buttons show their whole text, and they and the result are inside the panel. */
-const FITS = `[...document.querySelectorAll('.actions button, #result')].every((part) => {
+const FITS = `[...document.querySelectorAll('#top .actions button, #result')].every((part) => {
   const { left, right, bottom } = part.getBoundingClientRect()
   return left >= 0 && right <= innerWidth && bottom <= innerHeight && part.scrollWidth <= part.clientWidth
 }) && [...document.querySelectorAll('.actions span, .tick span, .press, .links .pill, .repos .pill')].every((text) => text.scrollWidth <= text.clientWidth + 1)`
@@ -104,6 +104,8 @@ const MISFITS = `[...document.querySelectorAll('.links .pill, .repos .pill')].fi
 const FINISHED = 'stack=APP-38'
 /** Runs in the page: how each row of the close-out page stands. */
 const MARKS = `[...document.querySelectorAll('#closing .mark')].map((mark) => mark.dataset.mark).join()`
+/** Runs in the page: what's cut off in the Bitbucket and Jira page. */
+const ACCOUNTS_FIT = `[...document.querySelectorAll('#accounts :is(.detail, .name, .why, button span)')].filter((part) => part.checkVisibility() && (part.scrollWidth > part.clientWidth + 1 || part.scrollHeight > part.clientHeight + 1)).map((part) => part.textContent).join(' | ')`
 const LIST = 'stack=none'
 const STACKS = `[...document.querySelectorAll('#list [data-key^="stack:"]')]`
 const CASES = {
@@ -431,6 +433,44 @@ const CASES = {
     await until(() => p.js(`${MARKS} === 'done,done,done,done'`), 'the branch to go')
     await p.settle()
   },
+  'Bitbucket connected from the warning, and back': async (p) => {
+    await p.open(`${STACK}&twists=signed-out`)
+    await p.settle()
+    await p.expect(`document.querySelector('#why').textContent === 'Connect'`, 'a way to connect')
+    await p.js(`document.querySelector('#why').click()`)
+    await p.settle()
+    await p.expect(`document.querySelector('#accounts .name').textContent === 'Not connected' && document.querySelector('#connect').ariaDisabled === 'true'`, 'nothing to send yet')
+    await p.js(`{ const type = (field, text) => { field.focus(); field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })) }
+      type(document.querySelector('#email'), 'sam@example.com'); type(document.querySelector('#token'), 'made-up') }`)
+    await p.expect(`${ACCOUNTS_FIT} === ''`, `everything to fit: ${await p.js(ACCOUNTS_FIT)}`)
+    await p.js(`stage.answer = { ok: false, message: 'Bitbucket answered 401: the token is wrong.' }; document.querySelector('#connect').click()`)
+    await p.settle()
+    await p.expect(`document.querySelector('#token').value === '' && document.activeElement.id === 'token' && document.querySelector('#email').value === 'sam@example.com'`, 'only the token to type again')
+    await p.expect(`document.querySelector('#result .lines').textContent.includes('401')`, 'why')
+    await p.expect(FITS, 'the reason to fit')
+    await p.js(`document.querySelector('#token').value = 'made-up'; document.querySelector('#token').dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#connect').click()`)
+    await p.settle()
+    await p.expect(`document.querySelector('#accounts .name').textContent === 'Connected'`, 'the account')
+    await p.expect(`${ACCOUNTS_FIT} === ''`, `everything to fit: ${await p.js(ACCOUNTS_FIT)}`)
+    await p.press('back')
+    await p.settle()
+    await p.expect(`document.querySelector('.pr').textContent === '#303 draft'`, 'the PRs')
+  },
+  'Bitbucket disconnected, and a Jira team': async (p) => {
+    await p.open(LIST)
+    await p.settle()
+    await p.js(`document.querySelector('#settings').click()`)
+    await p.settle()
+    await p.js(`document.querySelector('#team').value = 'https://globex.atlassian.net/browse/X-1'; document.querySelector('#team').dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#save-team').click()`)
+    await sleep(300)
+    await p.expect(`document.querySelector('#team').value === 'globex' && document.querySelector('#save-team').ariaDisabled === 'true'`, 'the team out of the link')
+    await p.js(`document.querySelector('#disconnect').click()`)
+    await p.settle()
+    await p.expect(`document.querySelector('#accounts .name').textContent === 'Not connected'`, 'no account')
+    await p.press('back')
+    await p.settle()
+    await p.expect(`document.querySelector('#status-text').textContent === "Bitbucket isn't connected."`, 'the list to know')
+  },
   'The theme changes': async (p) => {
     await p.open(STACK)
     await p.settle()
@@ -481,6 +521,8 @@ const SHOTS = {
   'all-failed': ['fail=stack.get', (p) => p.settle()],
   'long-names': ['twists=long-names', (p) => p.settle()],
   list: ['stack=none', (p) => p.settle()],
+  accounts: ['twists=signed-out', (p) => p.settle().then(() => p.js(`document.querySelector('#why').click()`)).then(() => p.settle())],
+  'accounts-connected': ['stack=none', (p) => p.settle().then(() => p.js(`document.querySelector('#settings').click()`)).then(() => p.settle())],
   'close-out': [`${FINISHED}&twists=one-kept`, (p) => p.settle().then(() => p.press('close-out')).then(() => p.settle())],
   'close-out-stopped': [FINISHED, (p) => p.settle().then(() => p.press('close-out')).then(() => p.settle()).then(() => p.js(`stage.fail['closeout.release'] = 'the folder is busy'`)).then(() => p.press('run')).then(() => p.settle())],
   'close-out-done': [FINISHED, (p) => p.settle().then(() => p.press('close-out')).then(() => p.settle()).then(() => p.press('run')).then(() => p.settle()).then(() => p.js('scrollTo(0, 9999)')).then(() => sleep(200))],

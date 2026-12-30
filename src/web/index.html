@@ -18,6 +18,9 @@
         <button id="home" class="icon-button" type="button" aria-label="All stacks" title="All stacks">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>
         </button>
+        <button id="settings" class="icon-button" type="button" aria-label="Bitbucket and Jira" title="Bitbucket and Jira" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="2.5" /><circle cx="8" cy="17" r="2.5" /></svg>
+        </button>
         <button id="refresh" class="icon-button" type="button" aria-label="Refresh" title="Refresh">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5" /></svg>
         </button>
@@ -37,6 +40,9 @@
         <button type="button" data-action="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg><span>Back to stack</span></button>
         <button type="button" data-action="run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" /></svg><span>Close out</span></button>
       </div>
+      <div id="accounts-actions" class="actions" role="group" aria-label="Bitbucket and Jira" hidden>
+        <button type="button" data-action="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg><span>Back</span></button>
+      </div>
     </div>
 
     <!-- One page at a time, each with a place of its own, so turning to the other moves nothing. -->
@@ -52,6 +58,29 @@
       <p id="closing-summary" aria-live="polite"></p>
       <div id="closing-leaving" class="leaving" aria-hidden="true"></div>
       <ul id="closing-list" class="rows" aria-label="What Close out does"></ul>
+    </main>
+    <main id="accounts" hidden>
+      <form id="bitbucket" novalidate autocomplete="off">
+        <h2>Bitbucket</h2>
+        <p class="why">Reads PRs and CI for repos on bitbucket.org. Orca keeps the token encrypted, and it's never shown again.</p>
+        <div class="card"><span class="mark" aria-hidden="true"></span><span class="name"></span><span class="detail" aria-live="polite"></span></div>
+        <label for="email">Atlassian email</label>
+        <input id="email" inputmode="email" autocomplete="off" spellcheck="false" placeholder="you@example.com" />
+        <label for="token">API token</label>
+        <input id="token" type="password" autocomplete="off" />
+        <p class="why"><a href="https://id.atlassian.com/manage-profile/security/api-tokens">Create a token</a> with these scopes: read:account, read:user:bitbucket, read:repository:bitbucket, read:pullrequest:bitbucket, write:pullrequest:bitbucket.</p>
+        <div class="actions">
+          <button id="connect" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" /></svg><span>Connect</span></button>
+          <button id="disconnect" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg><span>Disconnect</span></button>
+        </div>
+      </form>
+      <form id="jira" novalidate autocomplete="off">
+        <h2>Jira</h2>
+        <label for="team">Cloud team</label>
+        <div class="team"><input id="team" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="your-team" aria-describedby="team-note" /><span>.atlassian.net</span></div>
+        <p id="team-note" class="why" aria-live="polite"></p>
+        <div class="actions"><button id="save-team" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" /></svg><span>Save</span></button></div>
+      </form>
     </main>
     <section id="notice" hidden>
       <h2></h2>

@@ -3,6 +3,7 @@
 import { KNOWN_HOSTS, type PrInfo } from '../pr-host'
 import type { StackView } from '../protocol'
 import { buildRows, parentLost, type Badge, type StackRowView } from '../tree'
+import type { AccountsPart } from './accounts-page'
 import { buttonsOf, type Button } from './buttons'
 import type { ClosingItem } from './closing-page'
 import type { ListItem } from './list-page'
@@ -37,10 +38,16 @@ export type Row = {
   /** What opening the row adds, as a term and its text. */
   more: { term: string; text: Slot<string> }[]
 }
-export type Status = { tone: 'neutral' | 'warning' | 'danger'; text: string; reason: string | null }
+export type Status = {
+  tone: 'neutral' | 'warning' | 'danger'
+  text: string
+  reason: string | null
+  /** Connecting Bitbucket is what helps, so that's offered instead of the reason. */
+  canConnect?: boolean
+}
 export type Notice = { title: string; text: string; canRetry: boolean }
 export type Page = {
-  place: 'stack' | 'list' | 'closing'
+  place: 'stack' | 'list' | 'closing' | 'accounts'
   title: Slot<string>
   ticketUrl: string | null
   subtitle: Slot<string>
@@ -54,6 +61,8 @@ export type Page = {
   items: ListItem[] | typeof WAITING | null
   /** The close-out page: what it comes to, and each part of it. */
   closing?: { summary: Slot<string>; items: ClosingItem[] | typeof WAITING } | null
+  /** The Bitbucket and Jira page. */
+  accounts?: AccountsPart
   /** What can be done with the stack; null without one. */
   buttons: Button[] | typeof WAITING | null
   /** What the last action left to say. */
@@ -197,11 +206,11 @@ function statusOf(loaded: Loaded, now: number): Status {
 }
 
 /** `last` is when the PRs on screen were read, if there are any. Short, so it fits the two lines a narrow sidebar has. */
-export function prProblem({ reason, host }: Problem, last: string): Pick<Status, 'tone' | 'text'> {
+export function prProblem({ reason, host }: Problem, last: string): Omit<Status, 'reason'> {
   if (reason === 'no-host') return { tone: 'neutral', text: `No PRs: origin isn't on ${KNOWN_HOSTS}.` }
   if (reason === 'cli-missing') return { tone: 'warning', text: `No PRs without the gh command.${last}` }
-  if (reason === 'signed-out') return { tone: 'warning', text: `Bitbucket isn't connected.${last}` }
-  if (reason === 'rejected') return { tone: 'danger', text: `Bitbucket rejected the token.${last}` }
+  if (reason === 'signed-out') return { tone: 'warning', text: `Bitbucket isn't connected.${last}`, canConnect: true }
+  if (reason === 'rejected') return { tone: 'danger', text: `Bitbucket rejected the token.${last}`, canConnect: true }
   return { tone: 'warning', text: `Couldn't read PRs${host ? ` from ${host}` : ''}.${last}` }
 }
 

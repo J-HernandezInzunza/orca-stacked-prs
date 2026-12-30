@@ -127,3 +127,15 @@ test("a change in git during Refresh doesn't cut it short", async () => {
   assert.equal(Object.keys(lister.now().placedBy).length, RECENT)
   assert.equal(calls.filter((call) => call === 'list').length, 2, 'and git is read once more after')
 })
+
+test('Refresh takes over from a quiet check, which would skip what was just read', async () => {
+  const { lister, calls } = start()
+  await lister.check()
+  calls.length = 0
+  void lister.check()
+  lister.refresh()
+  lister.refresh()
+  await settled()
+  assert.equal(calls.filter((call) => call !== 'list').length, RECENT, 'every recent stack once')
+  assert.equal(lister.now().since, null)
+})

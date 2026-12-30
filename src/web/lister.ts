@@ -62,6 +62,8 @@ export function createLister(deps: ListDeps) {
   let next: ReturnType<typeof setTimeout> | undefined
   /** Git changed during a check: look once more after. */
   let again = false
+  /** The check on its way reads everything, as Refresh does. */
+  let isThorough = false
 
   function change(changes: Partial<Listed>): void {
     listed = { ...listed, ...changes }
@@ -71,6 +73,7 @@ export function createLister(deps: ListDeps) {
   /** `isAsked` when someone pressed Refresh: PRs that were just read are then read again too. */
   async function check(isAsked: boolean): Promise<void> {
     const mine = ++latest
+    isThorough = isAsked
     clearTimeout(next)
     change({ since: Date.now(), waitingFor: [] })
     try {
@@ -149,7 +152,8 @@ export function createLister(deps: ListDeps) {
       else again = true
     },
     refresh(): void {
-      if (listed.since !== null) return
+      // A quiet check on its way skips what was just read, so this one takes over from it.
+      if (listed.since !== null && isThorough) return
       failures = 0
       void check(true)
     },
