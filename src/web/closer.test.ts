@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import type { BranchPlan, WorkspacePlan } from '../closeout'
 import type { CloseOutCheck } from '../protocol'
-import { closingPace, createCloser, type CloserDeps, type Plan } from './closer'
+import { closingPace, createCloser, type CloserDeps, type Closing, type Plan } from './closer'
 
 closingPace.leastMs = 0
 /** Until nothing is checked or run any more, however slow the machine. */
@@ -33,6 +33,7 @@ function start(changes: Partial<CloserDeps> = {}) {
   const calls: string[] = []
   /** How many rows were running each time something was shown. */
   const running: number[] = []
+  const kept: { now: Closing | null } = { now: null }
   const answers = {
     check: async () => checked(),
     complete: async () => ({ ok: true }) as const,
@@ -47,12 +48,13 @@ function start(changes: Partial<CloserDeps> = {}) {
     remove: (copy) => (calls.push(`delete ${copy.branch} ${copy.side}${copy.optIn ? ' opted in' : ''}${copy.anyway ? ' anyway' : ''}`), answers.remove(copy)),
     hold: () => (calls.push('hold'), async () => void calls.push('let go')),
     forgetClaim: (key) => calls.push(`forget ${key}`),
+    remember: (closing) => (kept.now = closing && JSON.parse(JSON.stringify(closing))),
     show() {
       const { run } = closer.now() ?? {}
       running.push([run?.workspaces, run?.releases, run?.copies].flatMap((rows) => Object.values(rows ?? {})).filter((row) => row === 'running').length)
     }
   })
-  return { closer, calls, running }
+  return { closer, calls, running, kept }
 }
 
 async function opened(changes: Partial<CloserDeps> = {}) {
@@ -170,6 +172,29 @@ test('a branch kept for its commits is deleted only after it was asked twice', a
   closer.choose({ does: 'delete-anyway', branch: 'dashboard:APP-38_1' })
   await settled(closer)
   assert.deepEqual(calls, ['delete APP-38_1 local anyway', 'forget APP-38'])
+})
+
+test('a panel closed on a run comes back with what was done and how to undo it, and carries on', async () => {
+  const first = await opened()
+  first.closer.run()
+  while (first.kept.now?.run?.copies['dashboard:APP-38_2:local'] !== 'running') await new Promise((resolve) => setTimeout(resolve))
+  const { closer, calls } = start()
+  closer.resume(first.kept.now)
+  const { run, result } = closer.now()!
+  assert.deepEqual([run?.status, run?.restores.length, result?.choices[0].does], ['stopped', 1, 'carry-on'])
+  closer.run()
+  await settled(closer)
+  assert.deepEqual(calls.filter((call) => call.startsWith('delete')), ['delete APP-38_2 local'])
+  assert.equal(closer.now()?.run?.restores.length, 2)
+})
+
+test('a run that was left is not brought back', async () => {
+  const { closer, kept } = await opened()
+  closer.run()
+  await settled(closer)
+  assert.equal(kept.now?.run?.status, 'done')
+  closer.leave()
+  assert.equal(kept.now, null)
 })
 
 test('leaving drops a check, and never a run', async () => {

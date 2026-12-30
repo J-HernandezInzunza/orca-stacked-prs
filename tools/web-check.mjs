@@ -378,6 +378,21 @@ const CASES = {
     await p.settle()
     await p.expect(`${MARKS} === 'done,done,done,done'`, 'all of it done')
   },
+  'Close out, with the panel closed halfway': async (p) => {
+    await p.open(FINISHED)
+    await p.settle()
+    await p.press('close-out')
+    await p.settle()
+    await p.js(`stage.wait['closeout.delete'] = 60000`)
+    await p.press('run')
+    await until(() => p.js(`${MARKS} === 'done,done,running,waiting'`), 'the first branch to be on its way')
+    await p.open(FINISHED, { isReopened: true })
+    await p.settle()
+    await p.expect(`${MARKS} === 'done,done,waiting,waiting' && document.querySelector('#result h2').textContent === 'Close out stopped'`, 'what was done, and a way on')
+    await p.press('run')
+    await p.settle()
+    await p.expect(`${MARKS} === 'done,done,done,done'`, 'all of it done')
+  },
   "Close out's check fails, then works": async (p) => {
     await p.open(`${FINISHED}&fail=closeout.check`)
     await p.settle()

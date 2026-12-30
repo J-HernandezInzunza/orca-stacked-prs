@@ -1,5 +1,6 @@
 // What each workspace last showed, in the page's own storage. Orca closes the page when another sidebar tab is picked, so
 // this is what lets it come back with the stack instead of an empty panel.
+import type { Closing } from './closer'
 import type { RememberedList } from './lister'
 import type { Remembered } from './loader'
 
@@ -11,6 +12,7 @@ const LIMIT = 20
 const KEY = 'stacks:1'
 const LIST_KEY = 'list:1'
 const PLACE_KEY = 'place:1'
+const CLOSING_KEY = 'closing:1'
 
 export function createMemory(storage: Pick<Storage, 'getItem' | 'setItem'> | null) {
   function read<T>(key: string): T | null {
@@ -53,6 +55,8 @@ export function createMemory(storage: Pick<Storage, 'getItem' | 'setItem'> | nul
     rememberList: ({ found, foundAt, prs, placedBy, isOlderOpen }: RememberedList) => write(LIST_KEY, { found, foundAt, prs, placedBy, isOlderOpen }),
     /** Where the panel was in a workspace when it closed: the list, or a stack opened from it. */
     recallAt: () => read<{ workspace: string | null; at: string }>(PLACE_KEY),
-    rememberAt: (workspace: string | null, at: string) => write(PLACE_KEY, { workspace, at })
+    rememberAt: (workspace: string | null, at: string) => write(PLACE_KEY, { workspace, at }),
+    recallClosing: () => read<Closing>(CLOSING_KEY),
+    rememberClosing: (closing: Closing | null) => write(CLOSING_KEY, closing)
   }
 }

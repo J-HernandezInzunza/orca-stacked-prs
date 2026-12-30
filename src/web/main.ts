@@ -113,6 +113,7 @@ const closer = createCloser({
     const { [key]: _, ...claims } = await readClaims()
     await orca.storage.set('claims', claims)
   },
+  remember: memory.rememberClosing,
   show: () => draw()
 })
 
@@ -197,6 +198,14 @@ orca.on('workspace.changed', ({ context }) => {
   // Close out may remove the focused workspace itself. What it did, and how to put it back, stays until someone leaves.
   if (closer.now()?.run) return void (focused = id)
   // The panel comes back where it was closed. After that it follows the focus, whatever was opened from the list.
+  const left = focused === undefined ? memory.recallClosing() : null
+  if (left) {
+    focused = id
+    at = CLOSING
+    beforeClosing = opened(left.key, left.repo)
+    loader.focus(beforeClosing)
+    return closer.resume(left)
+  }
   const last = focused === undefined ? memory.recallAt() : null
   if (at === CLOSING) closer.leave()
   focused = id
