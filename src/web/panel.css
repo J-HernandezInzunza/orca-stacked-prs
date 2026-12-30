@@ -112,12 +112,13 @@ main { margin-top: 6px; }
 .is-base .open { grid-template: var(--row-line) / auto minmax(0, 1fr); gap: 10px; padding-block: 11px; }
 .is-base .about { display: block; }
 .is-base .state { display: none; }
-.dot { position: absolute; top: 10px; left: calc(var(--dot-at) - var(--dot) - 1px); width: calc(2 * var(--dot)); height: calc(2 * var(--dot)); border-radius: 50%; background: var(--place); transition: background 260ms; }
+.dot { position: absolute; top: 10px; left: calc(var(--dot-at) - var(--dot) - 1px); width: calc(2 * var(--dot)); height: calc(2 * var(--dot)); border-radius: 50%; outline: 2px solid transparent; outline-offset: 2px; background: var(--place); transition: background 260ms, outline-color 200ms; }
 .is-base .dot { top: 16px; }
-/* The branch you're on has a ring, whether or not it's on the stack. */
-.is-current .dot { outline: 2px solid var(--accent); outline-offset: 2px; }
-.here { display: none; flex: none; margin-left: 8px; color: var(--accent); font-size: 11px; font-weight: 500; line-height: var(--row-line); }
-.is-current .here { display: block; }
+/* The branch you're on has a ring, whether or not it's on the stack. When you switch, the ring and the words fade out there
+   and then in here. Every row keeps room for them, so nothing makes way. */
+.is-current .dot { outline-color: var(--accent); transition-delay: 0s, 140ms; }
+.here { visibility: hidden; opacity: 0; transition: opacity 200ms, visibility 0s 200ms; flex: none; margin-left: 8px; color: var(--accent); font-size: 11px; font-weight: 500; line-height: var(--row-line); }
+.is-current .here { visibility: visible; opacity: 1; transition-delay: 140ms; }
 /* The link goes before a card moves aside, and comes back once it's in place. */
 .link { position: absolute; top: calc(100% + 1px); left: calc(var(--dot-at) - var(--dot) / 2 - 1px); width: var(--dot); height: var(--gap); background: var(--link); transform-origin: bottom; transition: scale 140ms ease-out 220ms; }
 .is-off .link { background: color-mix(in srgb, var(--off) 60%, var(--page)); }
@@ -127,7 +128,6 @@ main { margin-top: 6px; }
 .is-base .open, .is-waiting .open { cursor: default; }
 .branch { display: block; min-width: 0; }
 .who { display: flex; align-items: center; min-width: 0; font-weight: 500; }
-.is-current .who { font-weight: 600; }
 .is-faded .who { color: var(--neutral); }
 /* Only a wide panel has room for the PR's title. */
 .title { display: none; }
@@ -188,7 +188,7 @@ main { margin-top: 6px; }
   #actions svg { display: none; }
   :root { --aside: 12px; }
   /* The ring says it; the words stay for screen readers. */
-  .is-current .here { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+  .here { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
   .card { grid-template-columns: minmax(0, 1fr); }
   .open { padding-bottom: 2px; }
   .links .pill { padding: 0 2px; }

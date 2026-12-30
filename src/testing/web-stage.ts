@@ -6,7 +6,7 @@ import { showcase } from './showcase'
 
 type Request = 'git.mark' | 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
 /** What happened to the stack since: it's done to the answers, so git and the PRs agree. */
-type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared'
+type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'on-the-lowest'
 
 /** Orca's own neutral colors. */
 const THEMES = {
@@ -114,6 +114,7 @@ function twisted(name: Request, answer: any): unknown {
   if (name === 'stack.get' && answer.kind === 'stack') {
     answer.ticketUrl = `https://acme.atlassian.net/browse/${answer.key}`
     const top = answer.entries.at(-1)
+    if (twists.has('on-the-lowest')) answer.current = answer.entries[0].branch
     if (twists.has('restacked')) Object.assign(top, { behind: 0, needsPush: !twists.has('pushed') })
     if (twists.has('middle-behind')) answer.entries.forEach((entry: { behind: number }, i: number) => (entry.behind = i === 1 ? 1 : 0))
     if (twists.has('shared')) answer.authors = { mine: 4, others: [{ name: 'Dana Reyes', commits: 2 }] }

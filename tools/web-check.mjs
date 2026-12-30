@@ -167,6 +167,18 @@ const CASES = {
     }
     await p.expect(`document.activeElement.closest('.row') !== null`, 'the focus to stay in the stack')
   },
+  'Another branch of the same stack, switched in a terminal': async (p) => {
+    await p.open(STACK)
+    await p.settle()
+    await sleep(1500)
+    await p.restart()
+    await p.js(`stage.twists.add('on-the-lowest')`)
+    const isFading = (row) => `document.querySelectorAll('.row')[${row}].querySelector('.here').getAnimations().some((fade) => fade.transitionProperty === 'opacity')`
+    await until(() => p.js(`document.querySelectorAll('.row')[2].matches('.is-current')`), 'the lowest branch to be the current one')
+    await p.expect(`${isFading(0)} && ${isFading(2)}`, "you're here to fade out on one branch and in on the other")
+    await sleep(500)
+    await p.expect(`getComputedStyle(document.querySelectorAll('.here')[2]).opacity === '1' && getComputedStyle(document.querySelectorAll('.here')[0]).visibility === 'hidden'`, "one you're here")
+  },
   'Restacked in a terminal': async (p) => {
     await p.open(STACK)
     await p.settle()
