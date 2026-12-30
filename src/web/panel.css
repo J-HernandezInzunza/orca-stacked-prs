@@ -34,6 +34,7 @@ h1 a { text-decoration: underline; text-decoration-color: var(--line); text-unde
 .icon-button { flex: none; width: 28px; height: 28px; padding: 6px; border: 0; border-radius: 6px; background: none; cursor: pointer; }
 .icon-button.is-off { visibility: hidden; }
 .icon-button:hover { background: var(--orca-accent, light-dark(#eee, #333)); }
+.icon-button[aria-disabled="true"] { opacity: 0.4; cursor: default; }
 .icon-button svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* A check that's over in a blink doesn't spin. view.ts lets a turn finish before it stops. */
 .icon-button.turning svg { animation: turn 0.9s linear 150ms infinite; }
@@ -54,19 +55,19 @@ h1 a { text-decoration: underline; text-decoration-color: var(--line); text-unde
 .fold.is-open { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows var(--quick) ease-out; }
 #reason:not(.is-open) p, .more:not(.is-open) dl { padding-block: 0; }
 
-#actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding-bottom: 6px; }
-#actions.is-off { visibility: hidden; }
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding-bottom: 6px; }
+.actions.is-off { visibility: hidden; }
 /* The icon stays at the edge and the words in the middle, so neither moves when the words change. */
-#actions button { position: relative; min-width: 0; height: 28px; padding: 0 28px; border: 1px solid var(--line); border-radius: 7px; background: var(--page); font-weight: 500; cursor: pointer; transition: color var(--quick), background var(--quick); }
+.actions button { position: relative; min-width: 0; height: 28px; padding: 0 28px; border: 1px solid var(--line); border-radius: 7px; background: var(--page); font-weight: 500; cursor: pointer; transition: color var(--quick), background var(--quick); }
 #actions button:first-child { grid-column: 1 / -1; }
-#actions button:hover:not([aria-disabled="true"]) { background: var(--orca-accent, light-dark(#eee, #333)); }
-#actions [aria-disabled="true"]:not(.is-running) { color: color-mix(in srgb, var(--orca-foreground, CanvasText) 45%, transparent); }
-#actions [aria-disabled="true"] { cursor: default; }
-#actions span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#actions svg { position: absolute; top: 6px; left: 9px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.actions button:hover:not([aria-disabled="true"]) { background: var(--orca-accent, light-dark(#eee, #333)); }
+.actions [aria-disabled="true"]:not(.is-running) { color: color-mix(in srgb, var(--orca-foreground, CanvasText) 45%, transparent); }
+.actions [aria-disabled="true"] { cursor: default; }
+.actions span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.actions svg { position: absolute; top: 6px; left: 9px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* The icon's place holds a ring while it runs. */
-#actions .is-running path { display: none; }
-#actions .is-running svg { border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: turn 0.8s linear infinite; }
+.actions .is-running path, [data-action="update"] .for-close-out, [data-action="close-out"] .for-update { display: none; }
+.actions .is-running svg { border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: turn 0.8s linear infinite; }
 
 #result { position: fixed; z-index: 2; right: 12px; bottom: 12px; left: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; max-width: 736px; max-height: 60vh; padding: 8px 8px 12px 14px; overflow-y: auto; border: 1px solid color-mix(in srgb, var(--tone) 55%, var(--line)); border-radius: 10px; background: var(--orca-popover, var(--page)); box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); transition: translate 200ms ease-out, opacity 200ms ease-out; }
 #result { --tone: var(--neutral); }
@@ -186,6 +187,29 @@ main { margin-top: 6px; }
 #stacks .row > .open svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: rotate var(--quick); }
 #stacks .row > .open[aria-expanded="true"] svg { rotate: 90deg; }
 
+/* The close-out page. Room is kept for the longest summary, so what's under it stays put when a tick changes the words. */
+#closing-summary { height: 60px; margin-bottom: 8px; overflow: hidden; line-height: 20px; }
+#closing h2 { padding-top: 6px; font-size: 13px; font-weight: 600; line-height: 20px; }
+#closing h2.is-pending { --bar: 140px; }
+#closing p.text { color: var(--neutral); font-size: 12px; overflow-wrap: anywhere; }
+.why { color: var(--neutral); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.why:empty { display: none; }
+#closing .card { display: block; width: 100%; padding: 6px 10px 7px calc(var(--dot-at) + var(--dot) + 9px); }
+#closing .name, #closing .detail { display: block; }
+#closing .name { font-weight: 500; }
+#closing .card .why { color: var(--warning); }
+.mark { --mark: var(--link); position: absolute; top: 11px; left: calc(var(--dot-at) - var(--dot) - 1px); width: 10px; height: 10px; border: 2px solid var(--mark); border-radius: 50%; transition: border-color var(--quick), background var(--quick); }
+.mark[data-mark="done"] { --mark: var(--on); }
+.mark[data-mark="kept"] { --mark: var(--warning); }
+.mark[data-mark="failed"] { --mark: var(--danger); }
+.mark:is([data-mark="done"], [data-mark="failed"], [data-mark="kept"]) { background: var(--mark); }
+.mark[data-mark="running"] { border-top-color: var(--accent); animation: turn 0.8s linear infinite; }
+.tick { display: flex; gap: 8px; align-items: center; min-height: 26px; font-weight: 500; cursor: pointer; }
+.tick input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+.press { height: 24px; margin-top: 4px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); border-radius: 6px; background: none; color: var(--danger); font-size: 12px; cursor: pointer; }
+.press[aria-disabled="true"] { border-color: var(--line); color: var(--neutral); cursor: default; }
+pre { margin-top: 4px; padding: 8px 10px; overflow-x: auto; border: 1px solid var(--line); border-radius: 7px; font: 12px/1.5 var(--orca-font-mono, monospace); user-select: text; }
+
 /* Something on its way has the box it will have once it's read, with a bar in it. The bar shows only after a moment, so a
    fast answer has nothing to replace. */
 .is-pending { animation: appear 200ms ease-out 150ms backwards; }
@@ -203,16 +227,18 @@ main { margin-top: 6px; }
 #retry:hover { background: var(--orca-accent, light-dark(#eee, #333)); }
 
 @media (min-width: 500px) {
-  #actions { grid-template-columns: repeat(3, 1fr); }
-  #actions button:first-child { grid-column: auto; }
+  .actions { grid-template-columns: repeat(3, 1fr); }
+  .actions button:first-child { grid-column: auto; }
   .branch { display: grid; grid-template-columns: minmax(150px, auto) minmax(0, 1fr); gap: 8px; }
   .title { display: block; height: var(--row-line); overflow: hidden; color: var(--neutral); line-height: var(--row-line); text-overflow: ellipsis; white-space: nowrap; }
 }
 
 /* A narrow sidebar puts the pills under the branch, side by side. Their line is kept too. */
 @media (max-width: 299px) {
-  #actions button { padding: 0 2px; font-size: 12px; }
-  #actions svg { display: none; }
+  .actions button { padding: 0 2px; font-size: 12px; }
+  .actions svg { display: none; }
+  #closing-summary { height: 120px; }
+  #closing .detail { height: 36px; line-height: 18px; white-space: normal; }
   :root { --aside: 12px; }
   /* The ring says it; the words stay for screen readers. */
   .here { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }

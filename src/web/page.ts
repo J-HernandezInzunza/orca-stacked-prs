@@ -4,6 +4,7 @@ import { KNOWN_HOSTS, type PrInfo } from '../pr-host'
 import type { StackView } from '../protocol'
 import { buildRows, parentLost, type Badge, type StackRowView } from '../tree'
 import { buttonsOf, type Button } from './buttons'
+import type { ClosingItem } from './closing-page'
 import type { ListItem } from './list-page'
 import { stackIn, type Loaded, type Problem, type Prs, type Stack } from './loader'
 import type { Result } from './result'
@@ -39,16 +40,20 @@ export type Row = {
 export type Status = { tone: 'neutral' | 'warning' | 'danger'; text: string; reason: string | null }
 export type Notice = { title: string; text: string; canRetry: boolean }
 export type Page = {
-  place: 'stack' | 'list'
+  place: 'stack' | 'list' | 'closing'
   title: Slot<string>
   ticketUrl: string | null
   subtitle: Slot<string>
   status: Status
   isBusy: boolean
+  /** It's all done, so Refresh has nothing left to check. */
+  isSettled?: boolean
   /** The branches, top of the stack first; or why there are none. */
   body: Row[] | typeof WAITING | Notice
   /** The list of every stack; null on a stack's page. */
   items: ListItem[] | typeof WAITING | null
+  /** The close-out page: what it comes to, and each part of it. */
+  closing?: { summary: Slot<string>; items: ClosingItem[] | typeof WAITING } | null
   /** What can be done with the stack; null without one. */
   buttons: Button[] | typeof WAITING | null
   /** What the last action left to say. */

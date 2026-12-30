@@ -2,11 +2,13 @@
 // loader.ts and lister.ts read through the plugin's worker, runner.ts runs Restack, Push and Update, page.ts and list-page.ts
 // work out what to show for all of that, and view.ts puts it on screen.
 import { ownership, type Claims } from '../stack-list'
+import { createCloser } from './closer'
+import { closingPageOf, REMOVE } from './closing-page'
 import { listPageOf } from './list-page'
 import { createLister } from './lister'
 import { createLoader, NOTHING, opened, stackIn, type Loaded, type Stack } from './loader'
 import { createMemory } from './memory'
-import { pageOf, whyNoStack } from './page'
+import { pageOf, whyNoStack, type Page } from './page'
 import { createRunner } from './runner'
 import { createView } from './view'
 
@@ -15,6 +17,7 @@ const LONGEST = { timeoutMs: 120_000 }
 /** Where the panel can be, other than on a stack opened from the list. */
 const HERE = 'here'
 const LIST = 'list'
+const CLOSING = 'closing'
 
 const memory = createMemory(ownStorage())
 /** Orca's focused workspace; undefined until it has said which. */
@@ -23,6 +26,8 @@ let focused: string | null | undefined
 let at = HERE
 /** What's on screen: the list, or the workspace or opened stack it shows. */
 let shown: string | null | undefined
+/** Where Back goes from the close-out page. */
+let beforeClosing = HERE
 let loaded: Loaded = NOTHING
 /** Why the list stands in for the workspace's stack. It stays until the next workspace has been read. */
 let reason: string | null = null
@@ -36,7 +41,12 @@ function isListing(): boolean {
   return loaded.view ? loaded.view.kind !== 'stack' : shown === LIST && !loaded.problems.git
 }
 
-const page = () => (isListing() ? listPageOf(lister.now(), Date.now(), { reason: at === HERE ? reason : null, current: currentStack() }) : pageOf(loaded, Date.now(), runner.activityIn(workspace())))
+function page(): Page {
+  const closing = closer.now()
+  if (at === CLOSING && closing) return closingPageOf(closing, Date.now())
+  if (isListing()) return listPageOf(lister.now(), Date.now(), { reason: at === HERE ? reason : null, current: currentStack() })
+  return pageOf(loaded, Date.now(), runner.activityIn(workspace()))
+}
 
 /** The focused workspace's stack, or null without one. Undefined until it's read: Orca's own list can be behind git. */
 function currentStack(): string | null | undefined {
@@ -45,7 +55,7 @@ function currentStack(): string | null | undefined {
 }
 
 function draw(): void {
-  const next = isListing() ? LIST : loaded.workspace
+  const next = at === CLOSING ? CLOSING : isListing() ? LIST : loaded.workspace
   if (next === shown) return view.draw(page())
   const wasList = shown === LIST
   shown = next
@@ -56,11 +66,27 @@ function draw(): void {
 }
 
 function go(where: string): void {
+  if (at === CLOSING) closer.leave()
   at = where
   memory.rememberAt(focused ?? null, at)
   // With the list up, the focused workspace is what's followed: it says where "you're here" goes.
   loader.focus(at === HERE || at === LIST ? (focused ?? null) : at)
   draw()
+}
+
+function closeOut({ key, repo }: Stack): void {
+  beforeClosing = at
+  closer.open({ key, repo })
+  at = CLOSING
+  draw()
+}
+
+/** From here on the stack is held by its key: Close out moves the workspace off its branch, so the focus stops naming it. */
+function runClosing({ key, repo }: { key: string; repo: string }): void {
+  beforeClosing = opened(key, repo)
+  memory.rememberAt(focused ?? null, beforeClosing)
+  loader.focus(beforeClosing)
+  closer.run()
 }
 
 /** Does something with the stack on screen, if there is one. */
@@ -77,6 +103,19 @@ const runner = createRunner({
   show: () => draw()
 })
 
+const closer = createCloser({
+  check: (key) => orca.plugin.request('closeout.check', { key }, LONGEST),
+  complete: (input) => orca.plugin.request('closeout.complete', input, LONGEST),
+  release: (input) => orca.plugin.request('closeout.release', input, LONGEST),
+  remove: (copy) => orca.plugin.request('closeout.delete', copy, LONGEST),
+  hold: () => loader.hold(workspace()),
+  forgetClaim: async (key) => {
+    const { [key]: _, ...claims } = await readClaims()
+    await orca.storage.set('claims', claims)
+  },
+  show: () => draw()
+})
+
 const lister = createLister({
   async readList() {
     const [{ stacks, unmatched, noBase = [] }, claims] = await Promise.all([orca.plugin.request('stacks.list'), readClaims()])
@@ -89,10 +128,25 @@ const lister = createLister({
 })
 
 const view = createView({
-  refresh: () => (shown === LIST ? lister.refresh() : loader.refresh()),
+  refresh: () => (shown === CLOSING ? closer.recheck() : shown === LIST ? lister.refresh() : loader.refresh()),
   openLink: (url) => void orca.shell?.openExternal(url),
-  act: (action) => withStack((stack) => (action === 'push' ? runner.push(workspace(), stack) : runner.start(workspace(), stack, { does: action }))),
-  choose: (choice) => withStack((stack) => runner.start(workspace(), stack, choice)),
+  act(action) {
+    const closing = closer.now()
+    if (action === 'run') closing && runClosing(closing)
+    else if (action === 'list') go(LIST)
+    else if (action === 'back') go(beforeClosing)
+    else withStack((stack) => {
+      if (action === 'close-out') closeOut(stack)
+      else if (action === 'push') void runner.push(workspace(), stack)
+      else void runner.start(workspace(), stack, { does: action })
+    })
+  },
+  choose(choice) {
+    if (shown === CLOSING || choice.does === 'carry-on' || choice.does === 'delete-anyway') closer.choose(choice)
+    else withStack((stack) => runner.start(workspace(), stack, choice))
+  },
+  tick: (id, isOn) => (id === REMOVE ? closer.setRemove(isOn) : closer.tick(id, isOn)),
+  press: (id) => closer.askAnyway(id),
   showList: () => go(LIST),
   openStack(key, repo) {
     const { view } = loaded
@@ -131,6 +185,7 @@ addEventListener('focus', look)
 
 addEventListener('scrollend', () => memory.rememberPlace(shown ?? null, { scroll: scrollY }))
 
+orca.plugin.on('closeout.progress', (step) => closer.onProgress(step))
 orca.plugin.on('stack.progress', (step) => runner.onProgress(step))
 // Orca sends each new listener the focused workspace first.
 orca.on('workspace.changed', ({ context }) => {
@@ -139,8 +194,11 @@ orca.on('workspace.changed', ({ context }) => {
     if (shown === LIST) void lister.check()
     return loader.focus(workspace())
   }
+  // Close out may remove the focused workspace itself. What it did, and how to put it back, stays until someone leaves.
+  if (closer.now()?.run) return void (focused = id)
   // The panel comes back where it was closed. After that it follows the focus, whatever was opened from the list.
   const last = focused === undefined ? memory.recallAt() : null
+  if (at === CLOSING) closer.leave()
   focused = id
   at = last?.workspace === id ? last.at : HERE
   memory.rememberAt(id, at)
