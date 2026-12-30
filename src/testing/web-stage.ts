@@ -1,12 +1,13 @@
 // Stands in for Orca when the web panel runs in a plain browser (`npm run web`, and its checks): it answers from the
 // showcase's invented machine, as late or as badly as it's told. The address says how it starts, like
 // ?stack=APP-51&theme=dark&wait=60,700,900, and `stage` in the page's console changes it from there.
+import type { DeleteCopy } from '../protocol'
 import type { ProgressEvent } from '../restack'
 import { showcase } from './showcase'
 
-type Request = 'git.mark' | 'stacks.list' | 'stacks.status' | 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
+type Request = 'closeout.check' | 'closeout.complete' | 'closeout.release' | 'closeout.delete' | 'git.mark' | 'stacks.list' | 'stacks.status' | 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
 /** What happened to the stack since: it's done to the answers, so git and the PRs agree. */
-type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'on-the-lowest' | 'APP-57-merged'
+type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'on-the-lowest' | 'APP-57-merged' | 'one-declined' | 'one-kept'
 
 /** Orca's own neutral colors. */
 const THEMES = {
@@ -21,7 +22,7 @@ const stage = {
   /** The focused workspace's stack; null when it isn't on one. */
   stack: address.get('stack') === 'none' ? null : (address.get('stack') ?? 'APP-51'),
   /** How long each answer takes, in ms. */
-  wait: { 'git.mark': 10, 'stacks.list': git, 'stacks.status': prs, 'stack.get': git, 'prs.get': prs, 'stack.fetch': origin, 'stack.restack': 700, 'stack.update': 900, 'stack.push': 700, 'stack.fix': 500 } as Record<Request, number>,
+  wait: { 'closeout.check': 900, 'closeout.complete': 200, 'closeout.release': 400, 'closeout.delete': 300, 'git.mark': 10, 'stacks.list': git, 'stacks.status': prs, 'stack.get': git, 'prs.get': prs, 'stack.fetch': origin, 'stack.restack': 700, 'stack.update': 900, 'stack.push': 700, 'stack.fix': 500 } as Record<Request, number>,
   /** The requests that fail, with what they say. */
   fail: Object.fromEntries((address.get('fail') ?? '').split(',').map((name) => [name, 'no network'])) as Partial<Record<Request, string>>,
   twists: new Set((address.get('twists') ?? '').split(',').filter(Boolean) as Twist[]),
@@ -60,6 +61,7 @@ const orca = {
   plugin: {
     async request(name: Request, input: unknown) {
       const problem = stage.fail[name]
+      if (name.startsWith('closeout.') && !problem) return closeOut(name, input as DeleteCopy)
       if (name in ACTIONS && !problem) return act(name as keyof typeof ACTIONS)
       // Setting `stage.stack` alone is a branch switched in the same workspace, which Orca says nothing about.
       const answer = name === 'git.mark' ? [stage.stack, ...stage.twists].join() : (showcase(stage.stack).requests![name] as unknown)
@@ -72,7 +74,7 @@ const orca = {
       orca.on(event, listener)
     }
   },
-  storage: { get: async () => undefined },
+  storage: { get: async () => undefined, set: async () => {} },
   shell: {
     async openExternal(url: string) {
       stage.opened.push(url)
@@ -102,6 +104,34 @@ async function act(name: keyof typeof ACTIONS): Promise<unknown> {
   if (twist) stage.twists.add(twist)
   await new Promise((resolve) => setTimeout(resolve, stage.wait[name] / 2))
   return result
+}
+
+/** APP-38 closed out: a workspace, and two merged branches in one repo. */
+async function closeOut(name: Request, input: DeleteCopy): Promise<unknown> {
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  if (name !== 'closeout.check') {
+    await wait(stage.wait[name])
+    const { answer } = stage
+    stage.answer = null
+    if (answer) return answer
+    return name === 'closeout.delete' ? { ok: true, restore: input.side === 'local' ? `git branch ${input.branch} ${input.tip}` : `git push origin ${input.tip}:refs/heads/${input.branch}` } : { ok: true }
+  }
+  const steps = ['Find repos with APP-38', 'Fetch dashboard', 'Read PRs', "Find the stack's workspaces"].map((label, i) => ({ id: String(i), label }))
+  for (const step of steps) {
+    tell('closeout.progress', { ...step, state: 'running' })
+    await wait(stage.wait[name] / steps.length)
+  }
+  const at = { id: 'w', path: '/work/APP-38', folder: '/work/APP-38', branch: 'APP-38_2', repo: 'dashboard', main: false, dirty: false }
+  const pr = (id: number, state: string) => ({ id, state, host: 'GitHub' })
+  const gone = { action: 'delete', tip: '1f3a9c2' }
+  const declined = stage.twists.has('one-declined')
+  const local = stage.twists.has('one-kept') ? { action: 'keep', reason: 'not-in-pr', commits: 2, tip: '8d07b4e' } : declined ? { action: 'opt-in', tip: '8d07b4e' } : gone
+  const branches = [
+    { repo: 'dashboard', branch: 'APP-38_1', pr: pr(71, 'MERGED'), local: gone, origin: gone },
+    { repo: 'dashboard', branch: 'APP-38_2', pr: pr(74, declined ? 'DECLINED' : 'MERGED'), local, origin: { action: 'gone' } }
+  ]
+  const releases = [{ repo: 'dashboard', branch: 'APP-38_2', path: at.path, main: false, action: 'release', to: 'origin/develop' }]
+  return { view: { kind: 'plan', key: 'APP-38', workspaces: [{ ...at, action: 'complete' }], releases, branches }, steps: steps.map((step) => ({ ...step, state: 'done' })), cli: true }
 }
 
 const LONG = 'APP-51-move-checkout-to-the-new-tax-service'

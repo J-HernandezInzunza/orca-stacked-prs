@@ -9,8 +9,10 @@ export type Step =
   | { does: 'restack' | 'update' | 'push' | 'push-anyway' | 'push-overwrite' | 'dismiss' }
   | { does: 'take-origin'; branch: string }
   | { does: 'show-terminal'; terminalId: string }
+/** Something the person can do on the close-out page. `delete-anyway` names the branch by its repo too (`optKey`). */
+export type ClosingStep = { does: 'carry-on' } | { does: 'delete-anyway'; branch: string }
 /** A step offered as a button in a result. */
-export type Choice = Step & { label: string; isRisky?: boolean }
+export type Choice = (Step | ClosingStep) & { label: string; isRisky?: boolean }
 
 export type Result = {
   tone: Tone

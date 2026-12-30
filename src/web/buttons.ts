@@ -1,11 +1,14 @@
 // The stack's three buttons: which can be pressed now, and why the others can't. No DOM.
 import type { Action } from './runner'
 import type { Prs, Stack } from './loader'
+import { closable } from '../closeout-view'
 import { parentLost } from '../tree'
 
 export type StackAction = Extract<Action, 'restack' | 'push' | 'update'>
+/** `close-out` takes Update's place once every branch is done with; the rest are the close-out page's own. */
+export type ButtonAction = StackAction | 'close-out' | 'back' | 'run' | 'list'
 export type Button = {
-  action: StackAction
+  action: ButtonAction
   text: string
   isRunning: boolean
   /** Why it can't be pressed, or null when it can. */
@@ -27,12 +30,15 @@ export function buttonsOf(now: Now): Button[] {
     push: toPush ? `Push ${toPush} ${toPush === 1 ? 'branch' : 'branches'}` : 'Push'
   }
   const reasons = { update: whyNoUpdate(now), restack: whyNoRestack(now), push: whyNoPush(now) }
-  return (['update', 'restack', 'push'] as const).map((action) => ({
+  const buttons: Button[] = (['update', 'restack', 'push'] as const).map((action) => ({
     action,
     text: running === action ? DOING[action] : idle[action],
     isRunning: running === action,
     blocked: running ? `${NAMES[running]} is running.` : reasons[action]
   }))
+  // Update has nothing left to do by then. The page it opens reads every repo's PRs before anything runs.
+  if (closable(stack.entries, now.prs)) buttons[0] = { action: 'close-out', text: 'Close out…', isRunning: false, blocked: running ? `${NAMES[running]} is running.` : null }
+  return buttons
 }
 
 const pushable = ({ entries }: Stack) => entries.filter((e) => e.needsPush && !e.inDefault && !e.mergedInto)

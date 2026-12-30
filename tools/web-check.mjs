@@ -17,7 +17,7 @@ const SLOW = 'wait=1200,2500,2500'
  * aside slides on purpose, so that's kept apart, by branch: its steps, and what's in the card is measured from the card.
  */
 function watch() {
-  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, #actions button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
+  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
   const places = new WeakMap()
   const watched = { shift: 0, shifted: [], moved: {}, slides: {}, biggestStep: 0, animations: 0 }
   const asides = new Map()
@@ -96,11 +96,14 @@ function player(tab, url, width) {
 
 const STACK = 'stack=APP-51'
 /** Runs in the page: the buttons show their whole text, and they and the result are inside the panel. */
-const FITS = `[...document.querySelectorAll('#actions button, #result')].every((part) => {
+const FITS = `[...document.querySelectorAll('.actions button, #result')].every((part) => {
   const { left, right, bottom } = part.getBoundingClientRect()
   return left >= 0 && right <= innerWidth && bottom <= innerHeight && part.scrollWidth <= part.clientWidth
-}) && [...document.querySelectorAll('#actions span, .links .pill, .repos .pill')].every((text) => text.scrollWidth <= text.clientWidth + 1)`
+}) && [...document.querySelectorAll('.actions span, .tick span, .press, .links .pill, .repos .pill')].every((text) => text.scrollWidth <= text.clientWidth + 1)`
 const MISFITS = `[...document.querySelectorAll('.links .pill, .repos .pill')].filter((text) => text.scrollWidth > text.clientWidth + 1).map((text) => text.textContent + ' ' + text.scrollWidth + '>' + text.clientWidth).join(', ')`
+const FINISHED = 'stack=APP-38'
+/** Runs in the page: how each row of the close-out page stands. */
+const MARKS = `[...document.querySelectorAll('#closing .mark')].map((mark) => mark.dataset.mark).join()`
 const LIST = 'stack=none'
 const STACKS = `[...document.querySelectorAll('#list [data-key^="stack:"]')]`
 const CASES = {
@@ -343,6 +346,91 @@ const CASES = {
     await p.settle()
     await p.expect(`document.querySelector('#title').textContent === 'APP-42' && document.querySelector('#subtitle').textContent.startsWith('catalog')`, 'the stack in that repo')
   },
+  'Close out, from the check to the list': async (p) => {
+    await p.open(FINISHED)
+    await p.settle()
+    await p.press('close-out')
+    await until(() => p.js(`document.querySelector('#status-text').textContent === 'Read PRs…'`), 'the status to say what it checks')
+    await p.settle()
+    await p.expect(`${MARKS} === 'waiting,waiting,waiting,waiting'`, 'what it will do, and nothing done yet')
+    await p.expect('document.documentElement.scrollWidth <= innerWidth && document.querySelector("#closing-summary").scrollHeight <= document.querySelector("#closing-summary").clientHeight', 'the whole summary, in the room it has')
+    await p.restart()
+    await p.press('run')
+    await p.settle()
+    await p.expect(`${MARKS} === 'done,done,done,done' && document.querySelector('pre').textContent.split('\\n').length === 3`, 'all of it done, with how to put it back')
+    await p.expect(`document.querySelector('[data-action="back"]').ariaDisabled === 'true' && document.activeElement.textContent.trim() === 'All stacks'`, 'the list to be the way on')
+    await p.press('list')
+    await p.settle()
+    await p.expect(`document.querySelector('#title').textContent === 'All stacks'`, 'the list')
+  },
+  'Close out stops, then carries on': async (p) => {
+    await p.open(FINISHED)
+    await p.settle()
+    await p.press('close-out')
+    await p.settle()
+    await p.js(`stage.fail['closeout.release'] = 'the folder is busy'`)
+    await p.press('run')
+    await p.settle()
+    await p.expect(`${MARKS} === 'done,failed,waiting,waiting' && document.querySelector('#result h2').textContent === 'Close out stopped'`, 'it to stop there and say why')
+    await p.expect(FITS, 'the buttons and the result to fit')
+    await p.js(`stage.fail = {}; document.querySelector('#result .choices button').click()`)
+    await until(() => p.js(`document.querySelector('#status-text').textContent === 'Done'`), 'the rest to be done')
+    await p.settle()
+    await p.expect(`${MARKS} === 'done,done,done,done'`, 'all of it done')
+  },
+  'Close out, with the panel closed halfway': async (p) => {
+    await p.open(FINISHED)
+    await p.settle()
+    await p.press('close-out')
+    await p.settle()
+    await p.js(`stage.wait['closeout.delete'] = 60000`)
+    await p.press('run')
+    await until(() => p.js(`${MARKS} === 'done,done,running,waiting'`), 'the first branch to be on its way')
+    await p.open(FINISHED, { isReopened: true })
+    await p.settle()
+    await p.expect(`${MARKS} === 'done,done,waiting,waiting' && document.querySelector('#result h2').textContent === 'Close out stopped'`, 'what was done, and a way on')
+    await p.press('run')
+    await p.settle()
+    await p.expect(`${MARKS} === 'done,done,done,done'`, 'all of it done')
+  },
+  "Close out's check fails, then works": async (p) => {
+    await p.open(`${FINISHED}&fail=closeout.check`)
+    await p.settle()
+    await p.press('close-out')
+    await p.settle()
+    await p.expect(`!document.querySelector('#retry').hidden`, 'a way to try again')
+    await p.js(`stage.fail = {}; document.querySelector('#retry').click()`)
+    await p.settle()
+    await p.expect(`${MARKS} === 'waiting,waiting,waiting,waiting'`, 'the plan')
+  },
+  'Close out with everything ticked': async (p) => {
+    await p.open(`${FINISHED}&twists=one-declined`)
+    await p.settle()
+    await p.press('close-out')
+    await p.settle()
+    await p.restart()
+    await p.js(`document.querySelectorAll('#closing input').forEach((box) => box.checkVisibility() && box.click())`)
+    await sleep(300)
+    await p.expect(`document.querySelector('#closing-summary').textContent.includes('1 workspace to remove') && document.querySelector('#closing-summary').textContent.includes('2 local')`, 'the summary to count them')
+    await p.press('run')
+    await p.settle()
+    await p.expect(`${MARKS} === 'done,done,done,done'`, 'all of it done')
+  },
+  'A kept branch, deleted anyway': async (p) => {
+    await p.open(`${FINISHED}&twists=one-kept`)
+    await p.settle()
+    await p.press('close-out')
+    await p.settle()
+    await p.press('run')
+    await p.settle()
+    await p.expect(`${MARKS} === 'done,done,done,kept'`, 'the branch to be kept')
+    await p.js(`[...document.querySelectorAll('.press')].find((button) => button.checkVisibility()).click()`)
+    await sleep(400)
+    await p.expect(FITS, 'the question to fit')
+    await p.js(`document.querySelector('#result .is-risky').click()`)
+    await until(() => p.js(`${MARKS} === 'done,done,done,done'`), 'the branch to go')
+    await p.settle()
+  },
   'The theme changes': async (p) => {
     await p.open(STACK)
     await p.settle()
@@ -393,6 +481,9 @@ const SHOTS = {
   'all-failed': ['fail=stack.get', (p) => p.settle()],
   'long-names': ['twists=long-names', (p) => p.settle()],
   list: ['stack=none', (p) => p.settle()],
+  'close-out': [`${FINISHED}&twists=one-kept`, (p) => p.settle().then(() => p.press('close-out')).then(() => p.settle())],
+  'close-out-stopped': [FINISHED, (p) => p.settle().then(() => p.press('close-out')).then(() => p.settle()).then(() => p.js(`stage.fail['closeout.release'] = 'the folder is busy'`)).then(() => p.press('run')).then(() => p.settle())],
+  'close-out-done': [FINISHED, (p) => p.settle().then(() => p.press('close-out')).then(() => p.settle()).then(() => p.press('run')).then(() => p.settle()).then(() => p.js('scrollTo(0, 9999)')).then(() => sleep(200))],
   'list-git-only': ['stack=none&wait=60,60000,60000', () => sleep(1000)],
   'list-here': ['', (p) => p.settle().then(() => p.js(`document.querySelector('#home').click()`)).then(() => p.settle())],
   'list-older': ['stack=none', (p) => p.settle().then(() => p.js(`document.querySelector('[data-key="older"] .open').click()`)).then(() => p.settle()).then(() => p.js('scrollTo(0, 9999)')).then(() => sleep(200))]

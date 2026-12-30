@@ -1,17 +1,21 @@
 // Puts a page on screen by changing only what's different. Elements stay as long as their branch does, so focus, the scroll
 // position and open rows survive every read, and what does move slides there. The list of every stack is list-view.ts's.
-import type { Button, StackAction } from './buttons'
+import type { ButtonAction } from './buttons'
+import { createClosingView } from './closing-view'
 import { createListView } from './list-view'
 import { WAITING, type Notice, type Page, type Pill, type Row, type Slot } from './page'
 import { copyOf, fill, fillPill, find, isCalm, QUICK, setData, setOpen, still } from './parts'
-import type { Result, Step } from './result'
+import type { ClosingStep, Result, Step } from './result'
 import { arrowKeys, createRows } from './rows'
 
 export type Handlers = {
   refresh(): void
   openLink(url: string): void
-  act(action: StackAction): void
-  choose(step: Step): void
+  act(action: ButtonAction): void
+  choose(step: Step | ClosingStep): void
+  /** On the close-out page: ticks a choice, or presses one that asks first. */
+  tick(id: string, isOn: boolean): void
+  press(id: string): void
   /** Goes to the list of every stack. */
   showList(): void
   openStack(stack: string, repo?: string): void
@@ -31,8 +35,7 @@ export function createView(handlers: Handlers) {
   const subtitle = find<HTMLElement>('#subtitle')
   const refresh = find<HTMLButtonElement>('#refresh')
   const home = find<HTMLButtonElement>('#home')
-  const branches = find<HTMLElement>('#branches')
-  const stacks = find<HTMLElement>('#stacks')
+  const pages: Record<Page['place'], HTMLElement> = { stack: find('#branches'), list: find('#stacks'), closing: find('#closing') }
   const status = find<HTMLElement>('#status')
   const statusText = find<HTMLElement>('#status-text')
   const why = find<HTMLButtonElement>('#why')
@@ -40,8 +43,10 @@ export function createView(handlers: Handlers) {
   const stack = find<HTMLOListElement>('#stack')
   const notice = find<HTMLElement>('#notice')
   const actions = find<HTMLElement>('#actions')
+  const closingActions = find<HTMLElement>('#closing-actions')
   const result = find<HTMLElement>('#result')
   const list = createListView({ open: handlers.openStack, showOlder: handlers.showOlder })
+  const closing = createClosingView({ tick: handlers.tick, press: handlers.press })
   const rows = createRows(stack, { leaving: find('#leaving'), make: () => copyOf('#row'), focus: focusRow })
 
   let open = new Set<string>()
@@ -63,9 +68,9 @@ export function createView(handlers: Handlers) {
     event.preventDefault()
     if (link.href) handlers.openLink(link.href)
   }
-  actions.onclick = (event) => {
+  actions.onclick = closingActions.onclick = (event) => {
     const button = (event.target as Element).closest('button')
-    if (button && button.ariaDisabled !== 'true') handlers.act(button.dataset.action as StackAction)
+    if (button && button.ariaDisabled !== 'true') handlers.act(button.dataset.action as ButtonAction)
   }
   result.onclick = (event) => {
     const button = (event.target as Element).closest('button')
@@ -97,19 +102,19 @@ export function createView(handlers: Handlers) {
     drawTitle(page)
     fill(subtitle, page.subtitle)
     drawStatus(page)
-    drawActions(page.buttons)
+    if (page.place !== 'list') drawActions(page.place === 'closing' ? closingActions : actions, page.buttons)
     drawResult(page.result)
-    const isList = page.items !== null
-    home.classList.toggle('is-off', isList)
-    actions.hidden = isList
-    branches.hidden = isList
-    stacks.hidden = !isList
+    home.classList.toggle('is-off', page.place === 'list')
+    actions.hidden = page.place !== 'stack'
+    closingActions.hidden = page.place !== 'closing'
+    for (const [place, element] of Object.entries(pages)) element.hidden = place !== page.place
     const isNotice = !Array.isArray(page.body) && page.body !== WAITING
     if (page.items) list.draw(page.items)
-    else drawRows(isNotice ? [] : (page.body as Row[] | typeof WAITING), page.title !== shown || isWaiting)
+    if (page.closing) closing.draw(page.closing)
+    if (page.place === 'stack') drawRows(isNotice ? [] : (page.body as Row[] | typeof WAITING), page.title !== shown || isWaiting)
     if (isNotice) drawNotice(page.body as Notice)
     // Its button goes with it, so whoever pressed that lands on the first branch.
-    else if (notice.contains(document.activeElement)) focusRow((isList ? stacks : stack).querySelector('.row:has(.open)'))
+    else if (notice.contains(document.activeElement)) focusRow(pages[page.place].querySelector('.row:has(.open)'))
     notice.hidden = !isNotice
     if (isStandIn(page) && !isWaiting) waitingSince = performance.now()
     isWaiting = isStandIn(page)
@@ -117,7 +122,7 @@ export function createView(handlers: Handlers) {
     shownPlace = page.place
   }
 
-  const isStandIn = (page: Page) => page.body === WAITING || page.items === WAITING
+  const isStandIn = (page: Page) => page.body === WAITING || page.items === WAITING || page.closing?.items === WAITING
 
   function drawTitle({ title: text, ticketUrl }: Page): void {
     const link = title.querySelector('a')
@@ -136,7 +141,7 @@ export function createView(handlers: Handlers) {
     }
   }
 
-  function drawStatus({ status: { tone, text, reason: detail }, isBusy }: Page): void {
+  function drawStatus({ status: { tone, text, reason: detail }, isBusy, isSettled }: Page): void {
     setData(status, 'tone', tone)
     // Read out when something's wrong, not each time a minute passes.
     statusText.ariaLive = tone === 'neutral' ? 'off' : 'polite'
@@ -146,6 +151,7 @@ export function createView(handlers: Handlers) {
     else if (why.ariaExpanded === 'true') setOpen(reason, why, false)
     // Never disabled while it checks: that would drop the focus of whoever just pressed it.
     refresh.ariaBusy = String(isBusy)
+    refresh.ariaDisabled = isSettled ? 'true' : null
     if (isBusy) refresh.classList.add('turning')
     else if (isCalm()) refresh.classList.remove('turning')
   }
@@ -153,10 +159,12 @@ export function createView(handlers: Handlers) {
     if (refresh.ariaBusy !== 'true') refresh.classList.remove('turning')
   })
 
-  function drawActions(buttons: Page['buttons']): void {
-    actions.classList.toggle('is-off', buttons === null)
-    for (const element of Array.from(actions.children) as HTMLElement[]) {
-      const button: Button | undefined = buttons === WAITING ? undefined : buttons?.find(({ action }) => action === element.dataset.action)
+  /** Each button has a place, and what's in it can change: Close out takes over Update's. */
+  function drawActions(places: HTMLElement, buttons: Page['buttons']): void {
+    places.classList.toggle('is-off', buttons === null)
+    for (const [i, element] of (Array.from(places.children) as HTMLElement[]).entries()) {
+      const button = buttons === WAITING ? undefined : buttons?.[i]
+      if (button) setData(element, 'action', button.action)
       // Like Refresh, it's never truly disabled: the one that was pressed keeps the focus while it runs.
       element.ariaDisabled = button && !button.blocked ? null : 'true'
       element.classList.toggle('is-running', button?.isRunning ?? false)
@@ -297,10 +305,9 @@ export function createView(handlers: Handlers) {
       still(() => show(page))
       scrollTo({ top: place.scroll, behavior: 'instant' })
       if (!isTurn) return
-      const isList = page.place === 'list'
-      if (!isCalm()) (isList ? stacks : branches).animate([{ opacity: 0 }, { opacity: 1 }], { duration: QUICK })
+      if (!isCalm()) pages[page.place].animate([{ opacity: 0 }, { opacity: 1 }], { duration: QUICK })
       if (!hadFocus) return
-      if (isList && typeof left === 'string') list.focus(left)
+      if (page.place === 'list' && typeof left === 'string') list.focus(left)
       else title.focus()
     }
   }

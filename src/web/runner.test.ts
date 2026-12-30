@@ -2,6 +2,7 @@ import { assert, test } from 'orca/testing'
 import type { PushResult, RestackResult } from '../restack'
 import { showcase } from '../testing/showcase'
 import type { Stack } from './loader'
+import type { Step } from './result'
 import { createRunner, pace, type RunnerDeps } from './runner'
 
 const stack = (showcase('APP-51').requests as unknown as { 'stack.get'(input: null): Stack })['stack.get'](null)
@@ -83,7 +84,7 @@ test("commits only origin has are never overwritten without a choice that says s
   assert.deepEqual(log.filter((line) => line.includes('p')), ['push'])
   const [take, overwrite] = now().result!.choices
   assert.deepEqual([take.label, overwrite.label, overwrite.isRisky], ["Take origin's APP-51_3", 'Overwrite origin', true])
-  await runner.start('ws', stack, overwrite)
+  await runner.start('ws', stack, overwrite as Step)
   assert.ok(log.includes('overwrite'))
 })
 
