@@ -1,6 +1,6 @@
-# Stacked PRs
+# <img src="assets/icon.png" alt="" width="36" height="36" align="top"> Stacked PRs
 
-See and keep stacked PR branches on their parents, in Orca's sidebar.
+Fix one branch and the rest of the stack follows. Every stacked PR and its CI, in [Orca](https://orca.dev)'s sidebar.
 
 [![CI](https://github.com/J-HernandezInzunza/orca-stacked-prs/actions/workflows/ci.yml/badge.svg)](https://github.com/J-HernandezInzunza/orca-stacked-prs/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/tag/J-HernandezInzunza/orca-stacked-prs?label=release)](https://github.com/J-HernandezInzunza/orca-stacked-prs/tags)
@@ -10,97 +10,235 @@ See and keep stacked PR branches on their parents, in Orca's sidebar.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png">
-  <img alt="The list of stacks beside a three-branch stack with open PRs and their CI." src="assets/screenshot-light.png">
+  <img alt="The list of stacks grouped by whose they are, beside a three-branch stack with open PRs, CI passed, running and failed, and one branch behind." src="assets/screenshot-light.png">
 </picture>
 
-An [Orca](https://orca.dev) plugin for stacked branches: a ticket's work split into `<KEY>_1`, `_2`, `_3`, each PR targeting the one below. The right sidebar shows every stack on this machine, and each stack's branches on their parents with their PRs and CI, from GitHub or Bitbucket. It restacks after a fix, updates from develop, pushes with a lease, and closes a stack out once it's merged.
+Small PRs get better reviews, until a fix in the first one means rebasing and force-pushing every
+branch above it. Stacked PRs does that part for you, on GitHub and Bitbucket.
 
-**Status: early development.** Expect rough edges; [issues](https://github.com/J-HernandezInzunza/orca-stacked-prs/issues) are welcome.
+- **See the whole stack.** Each branch on its parent, commits ahead and behind, its PR and its CI.
+- **Restack in one click.** A fix on any branch reaches the ones above it. On a conflict every branch goes back to where it was.
+- **Hand conflicts to Claude Code.** It redoes the rebase in a terminal and resolves it; you check the result and push.
+- **Close out when it's merged.** Free the workspaces and delete the merged branches, here and on origin, in one pass.
 
-## Install
-
-Open its page at [orca.dev/plugins/J-HernandezInzunza/orca-stacked-prs](https://orca.dev/plugins/J-HernandezInzunza/orca-stacked-prs) and choose **Open in Orca**. Or in Orca, **Settings → Plugins**: add the community catalog once with **Add marketplace** (URL `https://github.com/stablyai/orca-community-plugins.git`, ref `main`), then search for **Stacked PRs** and choose **Install**. From a terminal:
+## Try it
 
 ```sh
 orca plugin install J-HernandezInzunza/orca-stacked-prs
 ```
 
-Then open **Stacked PRs** in the right sidebar.
+Or open [its page on orca.dev](https://orca.dev/plugins/J-HernandezInzunza/orca-stacked-prs) and choose
+**Open in Orca**. Then open **Stacked PRs** in the right sidebar.
 
-## What it needs
+Name your branches `<KEY>_<n>`: `PROJ-12_1`, `PROJ-12_2`, or `fix-tax_1`. That's the whole convention.
+PRs and CI need `gh` logged in, or a Bitbucket token; everything else works without them.
 
-- **git**, and branches named `<KEY>_<n>` (`PROJ-12_1`, `PROJ-12_2`, or `fix-tax_1`). That's the whole convention.
-- **For PRs and CI** (optional; the stack, Restack, Update and Push work without them):
-  - **GitHub:** [`gh`](https://cli.github.com), logged in (`gh auth login`).
-  - **Bitbucket Cloud:** an Atlassian API token, entered once in the panel (**Connect Bitbucket**). It needs `read:account`, `read:user:bitbucket`, `read:repository:bitbucket`, `read:pullrequest:bitbucket` and `write:pullrequest:bitbucket`. The plugin keeps it in Orca's encrypted secrets.
+It's early, so expect rough edges. [Issues](https://github.com/J-HernandezInzunza/orca-stacked-prs/issues) are welcome.
 
-## Settings
+## A closer look
+
+### Restack, update, push
+
+| Press | When | What moves |
+|---|---|---|
+| **Restack** | You fixed a branch and want to ship just that | Only the branches above it, so the other PRs stay quiet |
+| **Update from base** | You also want the latest from the base branch, or the bottom PR merged | The whole stack; merged branches drop out |
+| **Push** | You've looked it over | Every branch that differs from origin, each with a lease |
+
+The base is your repo's default branch: the first of `develop`, `main` or `master` that origin has. The button
+names it, so on `main` it reads **Update from main**.
+
+### Conflicts, resolved
+
+With [Claude Code](https://claude.com/claude-code) installed, a conflict offers **Resolve with Claude Code**.
+It works in a terminal you can watch, and is told never to push or force anything. Have it ask each time
+(the default), start automatically, or never.
+
+<img alt="A stack whose restack conflicted, with Claude Code resolving it, beside the same stack once it's done: the branch on its parent, waiting for a push." src="assets/screenshot-claude.png">
+
+### One ticket, several repos
+
+A ticket split across repos is still one stack: one card in the list, a tab per repo, and one Close out.
+
+<img alt="A stack split across two repos with a tab per repo, beside a Bitbucket stack that says Bitbucket isn't connected, with Connect." src="assets/screenshot-repos.png">
+
+### Close out
+
+Once every PR is merged or declined, **Close out stack…** checks origin again and shows what it will
+delete, what it will keep and why, before anything changes. Then it moves your workspaces off the
+branches, deletes the merged ones, and gives you a command to restore each.
+
+### Bitbucket and Jira
+
+Connect Bitbucket once, and set your Jira team to link each stack to its ticket.
+
+<img alt="The Atlassian page before connecting, with email, API token and Jira team fields, beside it after: connected, a token saved." src="assets/screenshot-atlassian.png">
+
+## Safe by default
+
+- **Nothing is lost to a conflict.** The rebase aborts and every branch is put back.
+- **Restack and Update never push.** Push uses a lease on each branch, and stops if origin has commits you don't, unless you choose to overwrite them.
+- **Unmerged work is kept.** Close out keeps a branch with commits that haven't landed, unless you choose **Delete anyway**.
+- **Colleagues' stacks are protected.** Push asks first, and Close out isn't offered.
+- **Your token stays put.** It's kept in Orca's encrypted secrets, sent only to Bitbucket, and never shown again. No telemetry.
+
+It runs as a trusted worker, with your user's access. [SECURITY.md](SECURITY.md) says exactly what it
+does with that, and how to report a vulnerability.
+
+## More
+
+<details>
+<summary>Install from Orca's settings</summary>
+
+1. In **Settings → Plugins**, choose **Add marketplace**, with URL
+   `https://github.com/stablyai/orca-community-plugins.git` and ref `main`. You only do this once.
+2. Search for **Stacked PRs** and choose **Install**.
+
+</details>
+
+<details>
+<summary>Connect GitHub, Bitbucket and Jira</summary>
+
+The host comes from each repo's origin. Without a connection you still get the stack, Restack, Update and Push.
+
+- **GitHub:** install [`gh`](https://cli.github.com) and run `gh auth login`.
+- **Bitbucket Cloud:** open the **Atlassian** page (the plug icon on the list, or **Connect** on a stack) and
+  enter your Atlassian email and an API token. The token is checked with Bitbucket before it's saved, and
+  needs these scopes:
+
+  ```
+  read:account
+  read:user:bitbucket
+  read:repository:bitbucket
+  read:pullrequest:bitbucket
+  write:pullrequest:bitbucket
+  ```
+
+- **Jira Cloud:** on the same page, enter the part of your team's address before `.atlassian.net`. A stack
+  whose key is an issue key (`PROJ-123`) then links to its ticket.
+
+</details>
+
+<details>
+<summary>Settings</summary>
 
 In **Settings → Stacked PRs**:
 
-- **Your other git emails:** emails you've also committed under, so your stacks are told from colleagues' (see [Stacks that aren't yours](#stacks-that-arent-yours)).
-- **Resolve rebase conflicts with Claude Code:** Ask each time (default), Automatically or Never (see [Restack or Update from develop](#restack-or-update-from-develop)).
-- **Mark and remove workspaces through Orca's CLI (experimental)**, off by default. Orca's plugin API can't mark a workspace Completed or remove it yet, so with this on, Close out runs the `orca` CLI to do both. It goes around the plugin API and can break after an Orca update; turning it on is your consent to that. Off, Close out still moves workspaces off their branches and deletes the branches.
+- **Your other git emails:** emails you've also committed under, one per line, so your stacks are told from
+  colleagues'.
+- **Resolve rebase conflicts with Claude Code:** Ask each time (default), Automatically or Never.
+- **Mark and remove workspaces through Orca's CLI (experimental):** off by default. Orca's plugin API can't
+  mark a workspace Completed or remove it yet, so with this on, Close out runs the `orca` CLI to do both, and
+  Forget to remove them. It goes around the plugin API and can break after an Orca update; turning it on is
+  your consent to that. Off, both still move workspaces off their branches and delete the branches.
 
-Bitbucket and Jira are set on the panel's **Atlassian** page (the plug icon on the list), since Orca's settings can't hold a token or show whether it works.
+</details>
 
-## How it works
+<details>
+<summary>How a stack is read</summary>
 
-A right-sidebar panel for stacked branches (`<KEY>_1`, `_2`, ...). It opens on the focused workspace's stack, with **← All stacks** above; a workspace that isn't on a stack opens on the list. The repo it shows is named under the title, and a ticket whose branches are in several repos gets a tab per repo (see [Stacks in several repos](#stacks-in-several-repos)). Each stack shows its branches bottom to top: each branch's parent, commits ahead and behind it, and whether it's pushed. It follows one convention: `_1` targets the default branch (`develop`, else `main` or `master` on origin), `_n` targets `_<n-1>`, and a parent that merged falls through to the default branch, whether or not origin kept its branch (GitHub keeps merged branches unless the repo deletes them). A merged branch that got commits after the merge is still a parent. A branch counts as merged once the default branch has every commit of its own, through a merge or under new ids (rebase-merged), or all of them as one squash commit. A squash edited while merging (a conflict fixed, a change added) can't be told apart from new work, so Update stops there and says so. It warns when a stack branch is checked out in another worktree, or when a parent is gone and not merged. Each open PR's pill sits at its card's top right, with its CI under it (failed, running or passed), which opens the build; while a build runs and the panel is in view, the PRs are read again every 30 seconds until it finishes. PRs and CI come from origin's host: Bitbucket through its API, with an Atlassian email and a scoped Bitbucket API token the plugin keeps in Orca's encrypted secrets, or github.com through `gh`, which must be logged in. When a Bitbucket stack's PRs can't be read because no token is saved, or Bitbucket rejects the saved one, the list says so above the stacks (their pills read **not connected** or **token rejected**) and the stack says so at its top, each with **Connect**. That opens the **Atlassian** page (also the plug icon beside Refresh on the list): your Atlassian email and an API token with the scopes it lists, checked with Bitbucket before it's saved. Once connected, the page says which email it's connected as and that a token is saved, never the token, with **Replace token** and **Disconnect**. The same page sets your **Jira** Cloud team: type the part before `.atlassian.net`, and a stack whose key is an issue key (`PROJ-123`) links to its ticket. Empty, no links. One **Save** at the bottom saves both. A PR closed without merging reads as declined on Bitbucket and closed on GitHub.
+- `_1` targets the default branch, the stack's base (`develop`, else `main` or `master` on origin), and `_n` targets `_<n-1>`.
+- When a parent has merged, the next branch falls through to the default branch, even if origin kept the
+  merged one. A merged branch that got new commits is still a parent.
+- A branch counts as merged once the default branch has all its commits: through a merge, rebased under new
+  ids, or as one squash commit. A squash edited while merging can't be told apart from new work, so Update
+  stops and says so.
+- After the bottom PR merges, Update lands the next branch on the default branch with only its own commits.
+  If its PR still points at the merged branch it shows **wrong target**, with **Retarget**.
+- When a PR merged into its parent branch instead of the default one, the stack offers fixes: Keep, Undo or
+  Fold. Unlike Restack and Update, these can rewrite or push branches on origin.
+- It warns when a branch is checked out in another worktree, or its parent is gone and not merged.
+- While a build runs and the panel is in view, PRs are read again every 30 seconds.
 
-## All stacks
+The list shows every stack with a local branch or an Orca workspace on this machine. One that's only on
+origin is left out, and one with no workspace and no commit in 30 days folds under **older stacks**.
 
-The list has every stack with a local branch or an Orca workspace in Orca's repos on this machine; one only on origin is left out. Each stack is a card: its key with a pill per PR state (open, merged, declined or closed, without a PR) on the right, a spinner beside them while its PRs are read, and its repo, branches and workspaces under it. A stack in several repos has a line per repo instead, each with its own pills (see below). The focused stack's card has the accent border, and the header counts the stacks shown. Stacks with no workspace and no commit in 30 days fold under **older stacks**. Your stacks come first, ready to close out ahead of the rest; then **Shared** and **Not mine** (see below). PRs are counted from each repo's host, a few stacks at a time. The list opens grouped by the PRs it last read (kept in the plugin's storage, under `listStatuses`), with those pills and a spinner until each is read again; a pill changes as its PRs land, but cards change group only once every recent stack's are in, so the list settles in one move. Opening a stack shows it until focus moves to another workspace. With none of its branches checked out anywhere, Update and Restack wait, since they check branches out; Push and Close out still work.
+Update and Restack check branches out, so they need one of the stack's branches checked out in a workspace.
+Push and Close out don't.
 
-## Stacks in several repos
+</details>
 
-A ticket's stack can carry on across repos, numbered as one sequence (APP-67: `_1` in catalog, `_2`–`_6` in dashboard). The key is still one stack: one card in the list, one Close out, one owner. Each repo's branches are their own chain on that repo's default branch: a repo's lowest branch targets it whatever its number.
+<details>
+<summary>Stacks in several repos</summary>
 
-- **The list card** has a line per repo: the name over its branches and how many aren't pushed (local branches origin has no copy of, leaving out ones the default branch already has), with that repo's PR pills on the right. Its key row says only **ready to close out**, when every repo's PRs are done.
-- **The stack page** has a tab per repo under the title: the repo's name, the branch numbers it holds (`_2–_6`), and an amber dot when one of its branches is behind or not pushed. It opens on the focused workspace's repo, else the first; a tab you choose holds until focus moves to another workspace. A repo's first visit fetches it, and Refresh fetches only the repo shown.
-- **Update, Restack, Push, Retarget and the fixes run in the repo on screen**, whichever workspace is focused. The tabs lock while one runs or Claude Code is resolving a conflict, since both act in the repo they started in.
-- **Close out** waits until every repo's PRs are merged or declined. On a finished repo's tab while another isn't, it's disabled with what it waits for under it ("Waits for dashboard: 6 open PRs.").
+Number the branches as one sequence: `APP-67_1` in catalog, `_2` to `_6` in dashboard. Each repo's branches
+are their own chain, and its lowest one targets that repo's default branch whatever its number.
 
-## Stacks that aren't yours
+- Update, Restack, Push, Retarget and the fixes run in the repo whose tab is open, whichever workspace is
+  focused. The tabs lock while one runs.
+- An amber dot on a tab means a branch there is behind or not pushed.
+- Close out waits until every repo's PRs are merged or declined, and says which repo it's waiting for.
 
-A colleague's stack you checked out to review is listed like any other, since its branches are local. The list sorts stacks by who wrote them: the commits on their branches that aren't on origin's default branch yet, by author email. A stack whose commits all reached the default branch through merge commits is judged by its branch tips' authors. Authors, not committers, so restacking someone else's branches doesn't make them yours.
+</details>
 
-- **Yours:** each repo's `user.email`, plus **Your other git emails** in Settings → Stacked PRs (one per line). If none of them matches a commit in a repo, its stacks aren't sorted, and the list says so.
-- **Not mine:** none of the commits are yours. The card says who wrote it.
-- **Shared:** yours and someone else's, with the split on the card ("you 2 · Dana 4"). Its page asks whose it is, with **Mine** and **Not mine**; the claim is saved and files the stack in that group, and **Undo** takes it back. A claim counts only while the stack is shared, and is dropped once nothing of the stack is left.
+<details>
+<summary>Stacks that aren't yours</summary>
 
-On a stack that isn't yours (not mine, or shared and unclaimed), nothing permanent happens without you: it never reads ready to close out, Close out isn't offered (on a shared stack it waits for a claim), and **Push** asks first, naming whose branches it rewrites on origin. Update and Restack work as usual; they only move local branches.
+A colleague's stack you checked out to review is listed too. Stacks are sorted by who authored the commits
+that aren't on the default branch yet, so restacking someone's branches doesn't make them yours.
 
-**Forget on this machine…**, on a stack that isn't yours or one claimed as not yours, takes it off this machine. It runs through the same check, review and steps as Close out:
+- **Yours:** every commit is by the repo's `user.email` or one of **Your other git emails**. If none of them matches
+  a commit in a repo, its stacks aren't sorted, and the list says so.
+- **Shared:** yours and someone else's. Its page asks whose it is; choose **Mine** or **Not mine**.
+- **Not mine:** none of the commits are yours.
 
-1. **Move checkouts off their branches**, as Close out does. **Remove these workspaces** starts ticked.
-2. **Delete local branches.** A local copy goes when origin's copy has all of it (with no origin copy, when the default branch does). One with commits origin lacks is kept, with how many, and gets **Delete anyway** after the run.
+On a stack that isn't yours, or a shared one you haven't claimed, Push asks first and Close out isn't
+offered. Restack and Update work as usual, since they only move local branches.
 
-It reads no PRs, marks nothing Completed, and never touches origin's branches or the PRs. The worker refuses it on a stack with your commits.
+**Forget on this machine…** takes a stack that isn't yours, or one you marked **Not mine**, off your machine.
+It moves workspaces off the branches, then deletes the local copies. With the experimental setting on,
+**Remove these workspaces** starts ticked, so untick it to keep them. A copy with
+commits origin lacks is kept, with **Delete anyway** after the run. It never touches origin or the PRs.
 
-The worker runs `git` in the workspace's folder. Reading the stack never fetches; Fetch, Update, Push and the merged-PR fixes (Keep, Undo, Take origin's, Fold) do, and they rewrite or push branches. Close out deletes merged branches and marks workspaces Completed, and removes them when you tick it. It also reads the stack's PRs, can retarget one, and starts Claude Code in a terminal to resolve a rebase conflict when you let it.
+</details>
 
-## Restack or Update from develop
+<details>
+<summary>Close out, step by step</summary>
 
-Both rebase each branch above the lowest one onto its parent, moving only its own commits, so a fix on any branch reaches the ones above it. Update also fetches and moves the lowest branch onto `origin/develop`. When the bottom PR was merged (with a merge commit, rebased or squashed), Update drops that branch and lands the next one on develop with only its own commits; its PR then shows **wrong target** with **Retarget**. Neither loses commits: a conflict aborts and puts every branch back, and nothing is pushed until Push.
-
-When a rebase conflicts and [Claude Code](https://claude.com/claude-code) is installed, the conflict offers **Resolve with Claude Code**: it opens a terminal in that workspace and starts Claude Code on the same rebases, told to resolve them and never push or force anything. The panel follows it, and once it's done says to check the branches, then Push. **Resolve rebase conflicts with Claude Code** in Settings makes it ask each time (the default), start automatically, or never.
-
-- **Restack** to ship just your fix: only the branches above it get rewritten, so the other PRs stay quiet.
-- **Update from develop** to also catch up with develop, or when Push says develop moved. Every branch is rewritten and force-pushed, and conflicts with the new develop commits can come up.
-
-## Close out
-
-Once every PR of a stack of yours is merged or declined, **Close out stack…** takes Restack and Push's place. It covers every local repo with the stack's key, so a ticket split across repos closes out together, and on such a stack it waits for every repo's PRs.
-
-1. **Check.** Fetches each repo and re-reads the PRs. Nothing changes yet.
+1. **Check.** Fetches each repo and reads the PRs again. Nothing changes yet.
 2. **Review.** What each step will do, and why anything is kept.
-3. **Mark workspaces Completed** on Orca's board, through the `orca` CLI. Only with the experimental setting on; off, this step isn't there.
-4. **Move checkouts off their branches.** Git can't delete a checked-out branch, so the repo's main folder switches to the default branch, brought up to origin's first when that's a fast-forward, and each of the stack's workspaces is detached at origin's (the main folder usually has the default branch, and git won't check it out twice). With the experimental setting on, tick **Remove these workspaces** to remove each one instead: Orca runs the repo's archive script, stops its terminals and deletes its folder, ignored files included. A failing script stops the run on that workspace; fix it and retry, or untick and retry to detach it. One with uncommitted changes stays where it is either way.
-5. **Clean up branches.** Deletes each merged branch locally and on origin, only at the tip the check saw, and prints a command to restore it. A copy counts as merged when its tip is in the PR, or when every change on it is in the default branch under some commit (a rebased or squashed merge). One with commits that aren't anywhere is kept, with how many; once Close out has run, its local copy has **Delete anyway**, which asks once more first. Origin's copy is never deleted that way.
+3. **Mark workspaces Completed** on Orca's board. Only with the experimental setting on.
+4. **Move checkouts off their branches,** since git can't delete a checked-out branch. The repo's main folder
+   switches to the default branch, fast-forwarded to origin's when it can be, and each workspace is detached at origin's copy of it. With the experimental
+   setting on, you can tick **Remove these workspaces** instead: Orca runs the repo's archive script, stops
+   the terminals and deletes the folder, ignored files included. A failing script stops the run. A workspace
+   with uncommitted changes stays where it is either way.
+5. **Clean up branches.** Deletes each merged branch locally and on origin, only at the tip the check saw, and
+   prints a command to restore it.
 
-Each step and each row shows a spinner while it runs, then ✓ or !. A step folds to one line once it's done, or from the start when it has nothing to do; one that keeps something stays open to say why. Once the run finishes, Back at the top is the only button left, and once nothing of the stack is left it goes to the list. The panel stays on the stack while its own workspace moves off it. It keeps a branch that's still checked out (uncommitted changes, a worktree Orca doesn't list, or no default branch to move to), has commits its PR didn't merge, moved since the check, or still has an open PR into it. A declined branch is deleted only if you tick **Delete anyway**. A failure stops the run; **Check again and retry** carries on from there.
+It keeps a branch that:
 
-## Contributing
+- is still checked out
+- has commits that aren't in its PR or the default branch
+- moved since the check
+- has an open PR into it (origin's copy stays)
+- was declined, unless you tick **Delete anyway**
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the dev loop, the rules and a map of the code. Security reports go through [SECURITY.md](SECURITY.md), not issues.
+After the run, a local copy kept for its unmerged commits gets **Delete anyway**, which asks once more.
+Origin's copy is never deleted that way. If a step fails the run stops, and **Check again and retry** carries
+on from there.
+
+</details>
+
+<details>
+<summary>Development</summary>
+
+```sh
+npm install      # dev tooling only; the plugin has no dependencies and no build step
+npm test         # needs the Orca desktop app, for its orca CLI
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the dev loop, the rules and a map of the code. Changes are listed in
+[CHANGELOG.md](CHANGELOG.md).
+
+</details>
+
+## Support Stacked PRs
+
+Stacked PRs is free and open source. If it saves you time, you can
+[leave a one-time tip or sponsor it monthly](https://github.com/sponsors/J-HernandezInzunza) on GitHub
+(the **Sponsor** button at the top of this page).
+
+## License
+
+[MIT](LICENSE).
