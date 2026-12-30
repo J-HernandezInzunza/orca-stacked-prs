@@ -9,6 +9,7 @@
 - A repo whose default branch has another name, such as `trunk`, now has a base: when origin has no `develop`, `main` or `master`, it's origin's default branch.
 - `git config stacked-prs.base <branch>` names a repo's base when that pick is wrong.
 - Close out and Forget refuse in a repo with no base branch, since whose the stack is can't be told there.
+- Close out and Forget check again whose the stack is before they mark, move or remove each workspace, as they already did before deleting a branch.
 
 ## 0.3.0
 

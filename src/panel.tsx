@@ -814,7 +814,13 @@ async function runCloseOut(): Promise<void> {
         repo: r.repo,
         request: async () => {
           const how = removes(r, state.remove) ? 'remove' : 'detach'
-          const result = await plugin.request('closeout.release', { key: plan.key, repo: r.repo, path: r.path, how })
+          const result = await plugin.request('closeout.release', {
+            key: plan.key,
+            repo: r.repo,
+            path: r.path,
+            how,
+            ...(plan.mode && { mode: plan.mode })
+          })
           if (result.ok && how === 'remove') removed.push(releaseKey(r))
           return result
         }

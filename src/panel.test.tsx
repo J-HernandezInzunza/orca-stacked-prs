@@ -2940,7 +2940,7 @@ test("Forget on this machine: offered on a stack that isn't yours, removes its w
   assert.deepEqual(
     sent.slice(1).map((s) => s.input),
     [
-      { key: 'PROJ-1', repo: 'back', path: '/wt/1', how: 'remove' },
+      { key: 'PROJ-1', repo: 'back', path: '/wt/1', how: 'remove', mode: 'forget' },
       { key: 'PROJ-1', repo: 'back', branch: 'PROJ-1_1', side: 'local', tip: 'a', optIn: false, mode: 'forget' }
     ]
   )
