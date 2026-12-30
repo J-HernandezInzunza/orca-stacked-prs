@@ -54,13 +54,13 @@ function standing(status: BitbucketStatus): Pick<AccountsPart, 'mark' | 'name' |
     case 'connected':
       return { mark: 'done', name: 'Connected', detail: `As ${status.email}` }
     case 'rejected':
-      return { mark: 'failed', name: 'Token rejected', detail: 'Bitbucket no longer takes the saved token. Connect again with a new one.' }
+      return { mark: 'failed', name: 'Token rejected', detail: 'Connect again with a new one.' }
     case 'unchecked':
       return { mark: 'kept', name: 'Token not checked', detail: status.message }
     case 'signed-out':
-      return { mark: 'waiting', name: 'Not connected', detail: "PRs and CI on bitbucket.org can't be read yet." }
+      return { mark: 'waiting', name: 'Not connected', detail: "PRs and CI there can't be read yet." }
     case 'no-key-store':
-      return { mark: 'kept', name: "Can't connect here", detail: 'Orca has no key store on this system to keep a token in.' }
+      return { mark: 'kept', name: "Can't connect here", detail: 'Orca has no key store here to keep a token in.' }
   }
 }
 

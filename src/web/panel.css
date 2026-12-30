@@ -253,7 +253,7 @@ pre { margin-top: 4px; padding: 8px 10px; overflow-x: auto; border: 1px solid va
   .actions button { padding: 0 2px; font-size: 12px; }
   .actions svg { display: none; }
   #closing-summary { height: 120px; }
-  #team-note { height: 54px; }
+  #team-note, #accounts .detail { height: 54px; }
   :is(#closing, #accounts) .detail { height: 36px; line-height: 18px; white-space: normal; }
   :root { --aside: 12px; }
   /* The ring says it; the words stay for screen readers. */
