@@ -72,6 +72,11 @@ function player(tab, url, width) {
 }
 
 const STACK = 'stack=APP-51'
+/** Runs in the page: the buttons show their whole text, and they and the result are inside the panel. */
+const FITS = `[...document.querySelectorAll('#actions button, #result')].every((part) => {
+  const { left, right, bottom } = part.getBoundingClientRect()
+  return left >= 0 && right <= innerWidth && bottom <= innerHeight && part.scrollWidth <= part.clientWidth
+}) && [...document.querySelectorAll('#actions span')].every((text) => text.scrollWidth <= text.clientWidth)`
 const CASES = {
   'First open': async (p) => {
     await p.open(STACK)
@@ -158,6 +163,7 @@ const CASES = {
     await p.settle()
     await p.expect(`document.querySelector('#result h2').textContent === 'Restacked' && !document.querySelector('#result').inert`, 'the result')
     await p.expect(`document.activeElement.dataset.action === 'restack'`, 'the focus to stay')
+    await p.expect(FITS, 'the buttons and the result to fit')
     await p.press('push')
     await p.settle()
     await p.expect(`document.querySelector('#result').inert && document.querySelector('.state').textContent === 'in sync'`, 'a push that says no more')
