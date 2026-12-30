@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - A new icon, with a lighter case that stands out on dark backgrounds.
 - The Atlassian page's token field is labelled **Bitbucket API token**, since that is the token it takes.
