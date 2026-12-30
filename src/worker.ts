@@ -586,9 +586,14 @@ const HOLD_REFUSAL: Record<HoldReason, string> = {
  * or Orca workspace still on one of the key's branches moves. A workspace can be removed instead of
  * detached; it's checked clean here first, since Orca runs its archive script before git's own check.
  */
-async function releaseCheckout(orca: OrcaWorkerApi, key: string, repoName: string, path: string, how: 'detach' | 'remove'): Promise<CliResult> {
+async function releaseCheckout(
+  orca: OrcaWorkerApi,
+  { key, repo: repoName, path, how, mode }: { key: string; repo: string; path: string; how: 'detach' | 'remove'; mode?: 'forget' }
+): Promise<CliResult> {
   const refuse = (message: string): CliResult => ({ ok: false, message })
   if (how === 'remove' && !(await cliAllowed(orca))) return refuse(CLI_OFF)
+  const refusal = await refusedFor(orca, key, mode ?? 'close-out')
+  if (refusal) return refuse(refusal)
   const repos = await stackRepos(orca, key, await focusedPath(orca))
   const repo = repos.find((r) => r.name === repoName)
   if (!repo) return refuse(`${repoName} has no ${key} branches.`)
@@ -631,6 +636,8 @@ async function removeCheckout(orca: OrcaWorkerApi, release: ReleasePlan, workspa
  */
 async function completeWorkspace(orca: OrcaWorkerApi, key: string, path: string): Promise<CliResult> {
   if (!(await cliAllowed(orca))) return { ok: false, message: CLI_OFF }
+  const refusal = await refusedFor(orca, key, 'close-out')
+  if (refusal) return { ok: false, message: refusal }
   const { workspaces } = await orca.host.call('workspace.list')
   const onStack = workspaces.some(
     (w) => w.path === path && w.hostId === 'local' && w.branch !== null && parseStackBranch(w.branch)?.key === key
@@ -908,7 +915,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('closeout.check', ({ key, mode }) => closeOut(orca, key, true, mode ?? 'close-out'))
   orca.panels.handle('pace.wait', ({ ms }) => new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.min(Math.max(ms, 0), 5000))))
   orca.panels.handle('closeout.complete', ({ key, path }) => completeWorkspace(orca, key, path))
-  orca.panels.handle('closeout.release', ({ key, repo, path, how }) => releaseCheckout(orca, key, repo, path, how))
+  orca.panels.handle('closeout.release', (input) => releaseCheckout(orca, input))
   orca.panels.handle('closeout.delete', (input) => deleteCopy(orca, input))
   orca.panels.handle('stack.restack', ({ key, repo }) => restackStack(orca, key, repo))
   orca.panels.handle('stack.push', ({ key, repo, anyway, overwrite }) => pushStack(orca, key, repo, anyway, overwrite ?? false))

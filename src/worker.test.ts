@@ -1717,6 +1717,51 @@ test('closeout.release with remove removes a clean workspace through the orca CL
   assert.deepEqual(callsIn(calls), [['worktree', 'rm', '--worktree', `path:${wt2}`, '--run-hooks', '--json']], 'only the clean workspace reached the CLI')
 })
 
+test("Close out's workspace steps refuse a stack that isn't yours, and Forget's one that is, before the CLI or git runs", async () => {
+  f = makeFixture()
+  makeStack(f, 'MINE-1', 1)
+  f.git('checkout', '-q', '-b', 'DANA-1_1', 'develop')
+  commitAs(DANA, 'd1')
+  f.git('checkout', '-q', 'develop')
+  const mine = f.worktree('MINE-1_1')
+  const hers = f.worktree('DANA-1_1')
+  const calls = fakeOrcaOnPath('{"ok":true,"result":{"removed":true}}')
+  const host = mockHost({
+    capabilities: ['workspace:read', 'settings:own', 'storage:own'],
+    settings: { orcaCli: true },
+    results: {
+      'workspace.readContext': { ...context, branch: 'develop' },
+      'workspace.list': {
+        workspaces: [row({ branch: 'develop' }), row({ id: 'ws-2', path: mine, branch: 'MINE-1_1' }), row({ id: 'ws-3', path: hers, branch: 'DANA-1_1' })],
+        truncated: false
+      },
+      'project.list': project(f.repo)
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  const release = (key: string, path: string, how: 'detach' | 'remove', mode?: 'forget') =>
+    worker.request('closeout.release', { key, repo: 'back', path, how, ...(mode && { mode }) })
+  const notYours = { ok: false, message: "DANA-1 is Dana Reyes's: none of its commits are yours, so closing it out is theirs to do." }
+  const yours = { ok: false, message: "MINE-1 has your commits, so it's yours to close out, not forget." }
+
+  assert.deepEqual(await worker.request('closeout.complete', { key: 'DANA-1', path: hers }), notYours)
+  for (const how of ['detach', 'remove'] as const) {
+    assert.deepEqual(await release('DANA-1', hers, how), notYours, how)
+    assert.deepEqual(await release('MINE-1', mine, how, 'forget'), yours, how)
+  }
+  assert.ok(!existsSync(calls), 'nothing reached the CLI')
+  assert.equal(f.git('-C', hers, 'branch', '--show-current'), 'DANA-1_1')
+  assert.equal(f.git('-C', mine, 'branch', '--show-current'), 'MINE-1_1')
+
+  assert.deepEqual(await release('DANA-1', hers, 'remove', 'forget'), { ok: true })
+  assert.deepEqual(await release('DANA-1', hers, 'detach', 'forget'), { ok: true })
+  assert.equal(f.git('-C', hers, 'branch', '--show-current'), '', 'Forget still moves hers')
+  assert.deepEqual(await release('MINE-1', mine, 'detach'), { ok: true })
+  assert.equal(f.git('-C', mine, 'branch', '--show-current'), '', 'and Close out yours')
+  await worker.deactivate()
+  assert.deepEqual(callsIn(calls), [['worktree', 'rm', '--worktree', `path:${hers}`, '--run-hooks', '--json']])
+})
+
 test("closeout.release with remove keeps the workspace when its archive script fails, and says why", async () => {
   f = makeFixture()
   makeStack(f, 'PROJ-1', 2)
