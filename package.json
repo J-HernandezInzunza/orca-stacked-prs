@@ -7,7 +7,10 @@
     "test": "orca plugin test .",
     "check": "orca plugin check .",
     "validate": "orca plugin validate .",
-    "shots": "node tools/shots.mjs"
+    "shots": "node tools/shots.mjs",
+    "web": "node tools/web-server.mjs",
+    "web:check": "node tools/web-check.mjs",
+    "web:record": "node tools/web-record.mjs"
   },
   "devDependencies": {
     "@types/node": "22.10.2",

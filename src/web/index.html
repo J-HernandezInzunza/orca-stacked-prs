@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Stacked PRs</title>
+    <link rel="stylesheet" href="panel.css" />
+    <script type="module" src="main.ts"></script>
+  </head>
+  <body>
+    <!-- Every part has its place from the first frame. view.ts fills them in and never moves them. -->
+    <div id="top">
+      <header>
+        <div>
+          <h1 id="title"></h1>
+          <p id="subtitle"></p>
+        </div>
+        <button id="refresh" class="icon-button" type="button" aria-label="Refresh" title="Refresh">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5" /></svg>
+        </button>
+      </header>
+
+      <div id="status">
+        <p id="status-text"></p>
+        <button id="why" type="button" aria-expanded="false" aria-controls="reason">Why?</button>
+      </div>
+      <div id="reason" class="fold"><p></p></div>
+    </div>
+
+    <main>
+      <div id="leaving" aria-hidden="true"></div>
+      <ol id="stack" aria-label="Branches, top of the stack first"></ol>
+      <section id="notice" hidden>
+        <h2></h2>
+        <p></p>
+        <button id="retry" type="button">Try again</button>
+      </section>
+    </main>
+
+    <template id="row">
+      <li class="row">
+        <span class="dot" aria-hidden="true"></span>
+        <div class="card">
+          <button class="open" type="button" aria-expanded="false">
+            <span class="branch"><span class="name"></span><span class="number"></span></span>
+            <span class="about"><span class="state pill"></span><span class="detail"></span></span>
+          </button>
+          <div class="links">
+            <a class="pr pill"></a>
+            <a class="ci pill"></a>
+          </div>
+          <div class="more fold"><dl></dl></div>
+        </div>
+      </li>
+    </template>
+  </body>
+</html>

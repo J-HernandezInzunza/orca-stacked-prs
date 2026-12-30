@@ -58,6 +58,13 @@
         "icon": "layers",
         "entry": "src/panel.tsx",
         "ui": "components"
+      },
+      {
+        "id": "stack-page",
+        "title": "Stacked PRs (trial)",
+        "icon": "layers",
+        "entry": "src/web/index.html",
+        "ui": "html"
       }
     ],
     "settings": [
