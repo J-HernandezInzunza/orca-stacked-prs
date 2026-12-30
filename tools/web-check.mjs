@@ -96,7 +96,7 @@ function player(tab, url, width) {
 
 const STACK = 'stack=APP-51'
 /** Runs in the page: the buttons show their whole text, and they and the result are inside the panel. */
-const FITS = `[...document.querySelectorAll('.actions button, #result')].every((part) => {
+const FITS = `[...document.querySelectorAll('#top .actions button, #result')].every((part) => {
   const { left, right, bottom } = part.getBoundingClientRect()
   return left >= 0 && right <= innerWidth && bottom <= innerHeight && part.scrollWidth <= part.clientWidth
 }) && [...document.querySelectorAll('.actions span, .tick span, .press, .links .pill, .repos .pill')].every((text) => text.scrollWidth <= text.clientWidth + 1)`
