@@ -123,3 +123,10 @@ test('two branches on the same one: the upper says what it sits on', () => {
   assert.deepEqual([top.key, top.link, top.isOff], ['APP-51_3', 'apart', false])
   assert.match(top.detail, /^on APP-51_1/)
 })
+
+test("what an action left to say shows on its own stack only", () => {
+  const result = { tone: 'success' as const, title: 'Restacked', lines: [], choices: [] }
+  const activity = (key: string) => ({ key, running: null, progress: {}, result })
+  assert.equal(pageOf(loaded(), NOW, activity('APP-51')).result, result)
+  assert.equal(pageOf(loaded(), NOW, activity('APP-42')).result, null)
+})

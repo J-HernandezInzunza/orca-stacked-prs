@@ -4,7 +4,8 @@
 // when its numbering carries on from another repo's stack for the same ticket: its lowest branch
 // targets the default branch. Read-only: never fetches, and moves no refs.
 import { execFile } from 'node:child_process'
-import { realpathSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { BASE_CONFIG, parseStackBranch } from './names'
 
@@ -437,4 +438,23 @@ async function otherWorktrees(
     }
   }
   return byBranch
+}
+
+/**
+ * A mark that changes when a branch is switched, committed to, rebased, pushed or fetched, however that was done: comparing
+ * two is far cheaper than reading a stack. Null halfway through a rebase, when the branches are between two places.
+ */
+export async function gitMark(git: Git, repo: string): Promise<string | null> {
+  const origin = 'refs/remotes/origin/'
+  // Of origin's branches only the stacks' and the bases': a big repo has thousands.
+  const refs = await git(repo, ['for-each-ref', '--format=%(HEAD)%(objectname)%(refname)', 'refs/heads', ...['*_*', 'HEAD', 'develop', 'main', 'master'].map((name) => origin + name)])
+  if (refs.code !== 0) return 'unreadable'
+  const isOnBranch = /^\*/m.test(refs.stdout)
+  if (!isOnBranch && (await isRebasing(git, repo))) return null
+  return createHash('sha1').update(refs.stdout).digest('hex')
+}
+
+async function isRebasing(git: Git, repo: string): Promise<boolean> {
+  const { stdout } = await git(repo, ['rev-parse', '--path-format=absolute', '--git-path', 'rebase-merge', '--git-path', 'rebase-apply'])
+  return stdout.split('\n').some((path) => existsSync(path))
 }

@@ -161,31 +161,28 @@ main { margin-top: 6px; }
 .more dd:last-child { min-height: 36px; }
 
 /* The list of every stack: the same cards, one for each stack, so none of them are joined. */
-#list .row { --place: var(--link); }
-#list .row.is-ready { --place: var(--on); }
-#list .card { grid-template-columns: minmax(0, 1fr) 118px; width: 100%; }
-#list .card:has(.open:hover) { background: var(--orca-accent, light-dark(#eee, #333)); }
+#stacks .row { --place: var(--link); }
+#stacks .row.is-ready { --place: var(--on); }
+#stacks .card { grid-template-columns: minmax(0, 1fr) 118px; width: 100%; }
+#stacks .card:has(.open:hover) { background: var(--orca-accent, light-dark(#eee, #333)); }
 /* The whole card opens its stack. */
-#list .card .open::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
-#list .card .open:focus-visible { outline: none; }
-#list .card .open:focus-visible::after { outline: 2px solid var(--orca-ring, Highlight); outline-offset: 1px; }
-#list .links { grid-column: 2; grid-row: 1; }
-#list .links .pill { justify-self: end; }
-#list .links .pill.is-pending { width: 100%; }
-#list .links .pill[data-tone="neutral"] { border-color: transparent; padding-inline: 0; }
-#list h2 { height: 24px; padding-top: 2px; color: var(--neutral); font-size: 12px; font-weight: 500; line-height: 20px; }
-#list h2.is-pending { --bar: 80px; }
-#list p { padding: 4px 0; color: var(--neutral); font-size: 12px; overflow-wrap: anywhere; }
+#stacks .card .open::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
+#stacks .card .open:focus-visible { outline: none; }
+#stacks .card .open:focus-visible::after { outline: 2px solid var(--orca-ring, Highlight); outline-offset: 1px; }
+#stacks .links { grid-column: 2; grid-row: 1; }
+#stacks .links .pill[data-tone="neutral"] { border-color: transparent; padding-inline: 0; }
+#stacks h2 { height: 24px; padding-top: 2px; color: var(--neutral); font-size: 12px; font-weight: 500; line-height: 20px; }
+#stacks h2.is-pending { --bar: 80px; }
+#stacks p { padding: 4px 0; color: var(--neutral); font-size: 12px; overflow-wrap: anywhere; }
 .repos { grid-column: 1 / -1; padding: 0 8px 6px calc(var(--dot-at) + var(--dot) + 9px); list-style: none; font-size: 12px; }
 .repos:empty { display: none; }
 .repos li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 118px; gap: 8px; height: 24px; align-items: center; }
 .repos .repo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.repos .pill { justify-self: end; }
-.repos .pill.is-pending { width: 100%; }
-#list .row > .open { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; padding: 0 6px; color: var(--neutral); }
-#list .row > .open:hover { color: inherit; }
-#list .row > .open svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: rotate var(--quick); }
-#list .row > .open[aria-expanded="true"] svg { rotate: 90deg; }
+.repos .pill { text-align: center; }
+#stacks .row > .open { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; padding: 0 6px; color: var(--neutral); }
+#stacks .row > .open:hover { color: inherit; }
+#stacks .row > .open svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: rotate var(--quick); }
+#stacks .row > .open[aria-expanded="true"] svg { rotate: 90deg; }
 
 /* Something on its way has the box it will have once it's read, with a bar in it. The bar shows only after a moment, so a
    fast answer has nothing to replace. */
@@ -224,11 +221,12 @@ main { margin-top: 6px; }
   /* The repo's own page has the rest. */
   .repos .detail { display: none; }
   .links { grid-template: var(--row-line) / 1fr 1fr; padding: 2px 8px 6px calc(var(--dot-at) + var(--dot) + 9px); }
-  #list .card { grid-template-columns: minmax(0, 1fr); }
+  #stacks .card { grid-template-columns: minmax(0, 1fr); }
   /* As wide as their words: "ready to close out" needs more than half. */
-  #list .links { display: flex; grid-row: 2; grid-column: 1; }
-  #list .links .pill { padding-inline: 5px; }
-  #list .links .pill[data-tone="neutral"] { padding-inline: 0; }
+  #stacks .links { display: flex; grid-row: 2; grid-column: 1; }
+  #stacks .links .pill { padding-inline: 5px; }
+  #stacks .links .pill[data-tone="neutral"] { padding-inline: 0; }
+  #stacks .links .is-pending { width: 72px; }
 }
 
 .is-still * { transition: none !important; animation: none !important; }

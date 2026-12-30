@@ -100,19 +100,28 @@ const loader = createLoader({
     return orca.plugin.request('stack.get', key ? { key } : {})
   },
   readPrs: ({ key, repo }) => orca.plugin.request('prs.get', { key, repo }),
+  readMark: (workspaceId) => orca.plugin.request('git.mark', { workspaceId }),
   fetchOrigin: ({ key, repo }) => orca.plugin.request('stack.fetch', { key, repo }),
   recall: memory.recall,
   remember: memory.remember,
   show(next) {
+    const isNewer = next.viewReadAt !== loaded.viewReadAt
     loaded = next
     if (loaded.view) reason = loaded.view.kind === 'stack' ? null : whyNoStack(loaded.view)
     draw()
+    // Git changed, so the list may have too.
+    if (isNewer && shown === LIST) void lister.check()
   }
 })
 
 draw()
 // A "2m ago" gets older, and a slow check says what it's waiting for.
 setInterval(draw, 500)
+
+// Orca doesn't say when a branch is switched or committed to, so the page looks: each second, and when you come back to it.
+const look = () => document.hidden || void loader.look()
+setInterval(look, 1000)
+addEventListener('focus', look)
 
 addEventListener('scrollend', () => memory.rememberPlace(shown ?? null, { scroll: scrollY }))
 

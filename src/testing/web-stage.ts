@@ -4,7 +4,7 @@
 import type { ProgressEvent } from '../restack'
 import { showcase } from './showcase'
 
-type Request = 'stacks.list' | 'stacks.status' | 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
+type Request = 'git.mark' | 'stacks.list' | 'stacks.status' | 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
 /** What happened to the stack since: it's done to the answers, so git and the PRs agree. */
 type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'APP-57-merged'
 
@@ -21,7 +21,7 @@ const stage = {
   /** The focused workspace's stack; null when it isn't on one. */
   stack: address.get('stack') === 'none' ? null : (address.get('stack') ?? 'APP-51'),
   /** How long each answer takes, in ms. */
-  wait: { 'stacks.list': git, 'stacks.status': prs, 'stack.get': git, 'prs.get': prs, 'stack.fetch': origin, 'stack.restack': 700, 'stack.update': 900, 'stack.push': 700, 'stack.fix': 500 } as Record<Request, number>,
+  wait: { 'git.mark': 10, 'stacks.list': git, 'stacks.status': prs, 'stack.get': git, 'prs.get': prs, 'stack.fetch': origin, 'stack.restack': 700, 'stack.update': 900, 'stack.push': 700, 'stack.fix': 500 } as Record<Request, number>,
   /** The requests that fail, with what they say. */
   fail: Object.fromEntries((address.get('fail') ?? '').split(',').map((name) => [name, 'no network'])) as Partial<Record<Request, string>>,
   twists: new Set((address.get('twists') ?? '').split(',').filter(Boolean) as Twist[]),
@@ -32,6 +32,7 @@ const stage = {
 
   focus(stack: string | null): void {
     stage.stack = stack
+    workspace = `workspace of ${stack}`
     tell('workspace.changed', focused())
   },
   setTheme(theme: 'light' | 'dark'): void {
@@ -43,9 +44,10 @@ const stage = {
   }
 }
 
+let workspace = `workspace of ${stage.stack}`
 const listeners = new Map<string, Set<(payload: unknown) => void>>()
 const tell = (event: string, payload: unknown) => listeners.get(event)?.forEach((listener) => listener(payload))
-const focused = () => ({ context: { workspaceId: `workspace of ${stage.stack}`, branch: null, displayName: stage.stack, terminals: [] } })
+const focused = () => ({ context: { workspaceId: workspace, branch: null, displayName: stage.stack, terminals: [] } })
 
 const orca = {
   on(event: string, listener: (payload: unknown) => void) {
@@ -59,7 +61,8 @@ const orca = {
     async request(name: Request, input: unknown) {
       const problem = stage.fail[name]
       if (name in ACTIONS && !problem) return act(name as keyof typeof ACTIONS)
-      const answer = showcase(stage.stack).requests![name] as unknown
+      // Setting `stage.stack` alone is a branch switched in the same workspace, which Orca says nothing about.
+      const answer = name === 'git.mark' ? [stage.stack, ...stage.twists].join() : (showcase(stage.stack).requests![name] as unknown)
       const result = twisted(name, typeof answer === 'function' ? answer(asked(input)) : answer)
       await new Promise((resolve) => setTimeout(resolve, stage.wait[name]))
       if (problem) throw new Error(problem)

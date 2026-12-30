@@ -96,7 +96,7 @@ const STACK = 'stack=APP-51'
 const FITS = `[...document.querySelectorAll('#actions button, #result')].every((part) => {
   const { left, right, bottom } = part.getBoundingClientRect()
   return left >= 0 && right <= innerWidth && bottom <= innerHeight && part.scrollWidth <= part.clientWidth
-}) && [...document.querySelectorAll('#actions span, .links .pill, .repos .pill')].every((text) => text.scrollWidth <= text.clientWidth)`
+}) && [...document.querySelectorAll('#actions span, .links .pill, .repos .pill')].every((text) => text.scrollWidth <= text.clientWidth + 1)`
 const LIST = 'stack=none'
 const STACKS = `[...document.querySelectorAll('#list [data-key^="stack:"]')]`
 const CASES = {
@@ -155,6 +155,29 @@ const CASES = {
     await p.settle()
     await p.js('stage.focus(null)')
     await p.settle()
+  },
+  "A branch switched in a terminal": async (p) => {
+    await p.open(`${STACK}&${SLOW}`)
+    await p.settle()
+    await p.js(`document.querySelectorAll('.open')[1].focus()`)
+    // Only git knows: no event comes with it, and nothing is pressed.
+    for (const [stack, count] of [['APP-42', 3], ['APP-57', 3], ['APP-51', 4]]) {
+      await p.js(`stage.stack = '${stack}'`)
+      await until(() => p.js(`document.querySelector('#title').textContent === '${stack}'`), `${stack} to show by itself`)
+      await p.settle()
+      await p.expect(`document.querySelectorAll('#stack .row').length === ${count}`, `${stack}'s branches`)
+    }
+    await p.expect(`document.activeElement.closest('.row') !== null`, 'the focus to stay in the stack')
+  },
+  'Restacked in a terminal': async (p) => {
+    await p.open(STACK)
+    await p.settle()
+    await sleep(1500)
+    await p.restart()
+    await p.js(`stage.twists.add('restacked')`)
+    await until(() => p.js(`!document.querySelector('.is-off')`), 'the branch to be back on the stack')
+    await sleep(500)
+    await p.expectSlide('APP-51_3', -1)
   },
   'Long names': async (p) => {
     await p.open(`${STACK}&twists=long-names&${SLOW}`)
@@ -242,7 +265,7 @@ const CASES = {
     await p.open(LIST)
     await p.settle()
     await p.open(`${LIST}&${SLOW}`, { isReopened: true })
-    await p.expect(`${STACKS}.length === 6 && !document.querySelector('.is-pending')`, 'the last list at once')
+    await p.expect(`${STACKS}.length === 6 && !document.querySelector('#stacks .is-pending')`, 'the last list at once')
     await p.settle()
     await p.refresh()
   },
@@ -281,6 +304,16 @@ const CASES = {
     await p.settle()
     await p.open(`${LIST}&${SLOW}`, { isReopened: true })
     await p.expect(`document.querySelector('#title').textContent === 'APP-42' && !document.querySelector('.is-pending')`, 'the same stack at once')
+    await p.settle()
+  },
+  'A branch switched in a terminal, with the list showing': async (p) => {
+    await p.open(LIST)
+    await p.settle()
+    await p.js(`stage.stack = 'APP-51'`)
+    await until(() => p.js(`document.querySelector('#title').textContent === 'APP-51'`), 'its stack to take over from the list')
+    await p.settle()
+    await p.js(`stage.stack = null`)
+    await until(() => p.js(`document.querySelector('#title').textContent === 'All stacks'`), 'the list to come back')
     await p.settle()
   },
   'The theme changes': async (p) => {

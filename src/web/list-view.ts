@@ -12,12 +12,12 @@ const TEMPLATES: Record<ListItem['kind'], string> = { stack: '#card', heading: '
 
 export function createListView(handlers: { open(stack: string): void; showOlder(isOpen: boolean): void }) {
   const list = find<HTMLElement>('#list')
-  const focusRow = (row: Element | null | undefined) => row?.querySelector<HTMLElement>('.open')?.focus()
+  const focusRow = (row: Element | null | undefined, options?: FocusOptions) => row?.querySelector<HTMLElement>('.open')?.focus(options)
   let items: ListItem[] = []
   const kindOf = (key: string) => items.find((item) => item.key === key)?.kind ?? (key.startsWith('heading:') ? 'heading' : 'stack')
-  const rows = createRows(list, { leaving: find('#cards-leaving'), make: (key) => copyOf(TEMPLATES[kindOf(key)]), focus: focusRow })
+  const rows = createRows(list, { leaving: find('#cards-leaving'), make: (key) => copyOf(TEMPLATES[kindOf(key)]), focus: (row) => focusRow(row) })
 
-  arrowKeys(list, focusRow)
+  arrowKeys(list, (row) => focusRow(row))
   list.onclick = (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>('.open')
     const item = items.find(({ key }) => key === button?.closest<HTMLElement>('.row')?.dataset.key)
@@ -70,6 +70,7 @@ export function createListView(handlers: { open(stack: string): void; showOlder(
         if (item.kind === 'older') find<HTMLButtonElement>('.open', elements[i]).ariaExpanded = String(item.isOpen)
       })
     },
-    focus: (stack: string) => focusRow(list.querySelector(`[data-key="${CSS.escape(`stack:${stack}`)}"]`))
+    /** The list is put back where it was left, so this doesn't scroll. */
+    focus: (stack: string) => focusRow(list.querySelector(`[data-key="${CSS.escape(`stack:${stack}`)}"]`), { preventScroll: true })
   }
 }

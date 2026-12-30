@@ -22,8 +22,9 @@ export function createRows(list: HTMLElement, { leaving, make, focus }: RowsOpti
     row.animate([{ opacity: 1 }, { opacity: 0 }], { duration: QUICK, fill: 'forwards' }).onfinish = () => row.remove()
   }
 
-  function move(row: HTMLElement, frames: Keyframe[]): void {
-    if (!isCalm()) row.animate(frames, { duration: QUICK, easing: 'ease-out' })
+  /** Further takes a little longer, so a long way isn't a blur. */
+  function move(row: HTMLElement, frames: Keyframe[], distance = 0): void {
+    if (!isCalm()) row.animate(frames, { duration: Math.min(QUICK + distance / 2, 2 * QUICK), easing: 'ease-out' })
   }
 
   return {
@@ -46,7 +47,7 @@ export function createRows(list: HTMLElement, { leaving, make, focus }: RowsOpti
       for (const row of after) {
         const top = tops.get(row)
         if (top === undefined) move(row, [{ opacity: 0 }, { opacity: 1 }])
-        else if (top !== row.offsetTop) move(row, [{ translate: `0 ${top - row.offsetTop}px` }, { translate: '0 0' }])
+        else if (top !== row.offsetTop) move(row, [{ translate: `0 ${top - row.offsetTop}px` }, { translate: '0 0' }], Math.abs(top - row.offsetTop))
       }
     }
   }

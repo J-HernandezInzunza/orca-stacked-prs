@@ -30,11 +30,14 @@ import {
   type RestackResult
 } from './restack'
 import { SET_BASE } from './names'
-import { discoverStack, parseStackBranch, real, resolveBase, runGit } from './stack'
+import { discoverStack, gitMark, parseStackBranch, real, resolveBase, runGit } from './stack'
 import { countAuthors, mergeAuthors, type StackRef } from './authors'
 import { ownership, type Claims } from './stack-list'
 
 type Folder = { path: string; id: string } | NoWorkspace
+
+/** The folder each workspace was last found in, or null with none here: listing the workspaces is too much to do every second. */
+const folders = new Map<string, string | null>()
 
 async function focusedFolder(orca: OrcaWorkerApi): Promise<Folder> {
   const context = await orca.host.call('workspace.readContext')
@@ -49,7 +52,19 @@ async function focusedFolder(orca: OrcaWorkerApi): Promise<Folder> {
   if (workspace.hostId !== 'local' && workspace.hostId !== null) return { kind: 'none', reason: 'not-local' }
   // Orca keeps listing a workspace whose folder was deleted outside it.
   if (!existsSync(workspace.path)) return { kind: 'none', reason: 'missing' }
+  if (context.workspaceId) folders.set(context.workspaceId, workspace.path)
   return { path: workspace.path, id: workspace.id }
+}
+
+/** The workspace's git mark. A folder that isn't known, or has moved, is looked for once; reading the stack looks again. */
+async function workspaceMark(orca: OrcaWorkerApi, workspaceId: string): Promise<string | null> {
+  const known = folders.get(workspaceId)
+  if (known === undefined || (known !== null && !existsSync(known))) {
+    folders.set(workspaceId, null)
+    await focusedFolder(orca)
+  }
+  const path = folders.get(workspaceId)
+  return path ? gitMark(runGit, path) : null
 }
 
 /** The key's ticket on the Jira Cloud team the Atlassian page saved; null without one, or for a key that isn't an issue key. */
@@ -76,6 +91,8 @@ async function keyedStack(orca: OrcaWorkerApi, key: string, repo?: string): Prom
   const place = await stackWorktree(orca, key, repo)
   const home = 'refused' in place ? await stackHome(orca, key, repo) : place
   if ('refused' in home) return { kind: 'gone', key }
+  // git.mark is then asked for it under the web panel's name for an opened stack.
+  folders.set(`stack:${key}`, home.path)
   const stack = await discoverStack(runGit, home.path, key)
   if (stack.kind !== 'stack' || !stack.entries.length) return { kind: 'gone', key }
   return {
@@ -905,6 +922,7 @@ async function retargetBranch(orca: OrcaWorkerApi, key: string, repo: string | u
 export default function activate(orca: OrcaWorkerApi): void {
   // `orca plugin dev request` sends null when given no data.
   orca.panels.handle('stack.get', (input) => (input?.key === undefined ? focusedStack(orca) : keyedStack(orca, input.key, input.repo)))
+  orca.panels.handle('git.mark', ({ workspaceId }) => workspaceMark(orca, workspaceId))
   orca.panels.handle('stacks.list', () => listStacks(orca))
   orca.panels.handle('stacks.status', ({ key }) => stackStatus(orca, key))
   orca.panels.handle('prs.get', ({ key, repo }) => stackPrs(orca, key, repo))

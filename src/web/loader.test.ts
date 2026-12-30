@@ -26,6 +26,7 @@ function start(changes: Partial<Deps> = {}) {
   const answers: Omit<Deps, 'show'> = {
     readStack: async () => stackOf('APP-51'),
     readPrs: async () => prsOf('APP-51'),
+    readMark: async () => 'as it was',
     fetchOrigin: async () => ({ ok: true }),
     recall: (workspace) => kept.get(workspace) ?? null,
     remember: (workspace, what) => void kept.set(workspace, what),
@@ -35,6 +36,7 @@ function start(changes: Partial<Deps> = {}) {
     ...answers,
     readStack: (workspace) => (calls.push('git'), answers.readStack(workspace)),
     readPrs: (stack) => (calls.push('prs'), answers.readPrs(stack)),
+    readMark: (workspace) => answers.readMark(workspace),
     fetchOrigin: (stack) => (calls.push('origin'), answers.fetchOrigin(stack)),
     show: (loaded) => shown.push(loaded)
   })
@@ -231,5 +233,72 @@ test('an answer already on its way when an action starts is dropped', async () =
   await settled()
   assert.equal(now().prs, null)
   assert.deepEqual(now().waitingFor, [])
+  loader.stop()
+})
+
+test('a branch switched in a terminal is found by looking, and its stack takes the place of the last one', async () => {
+  const { loader, answers, calls, now } = start()
+  loader.focus('ws')
+  await settled()
+  await loader.look()
+  await settled()
+  calls.length = 0
+  await loader.look()
+  assert.deepEqual(calls, [], 'nothing is read while git stays the same')
+
+  const prs = later<PrsView>()
+  Object.assign(answers, { readMark: async () => 'switched', readStack: async () => stackOf('APP-38'), readPrs: () => prs.promise })
+  await loader.look()
+  await settled()
+  assert.deepEqual(calls, ['git', 'prs'])
+  assert.equal((now().view as { key: string }).key, 'APP-38')
+  assert.equal(now().prs, null, "the last stack's PRs aren't this one's")
+  prs.resolve(prsOf('APP-38'))
+  await settled()
+
+  Object.assign(answers, { readMark: async () => 'back', readStack: async () => stackOf('APP-51'), readPrs: () => new Promise(() => {}) })
+  await loader.look()
+  await settled()
+  assert.ok(now().prs?.byBranch['APP-51_1'], 'back on a stack seen before, its PRs show at once')
+  loader.stop()
+})
+
+test('a commit is read from git only, and a push reads the PRs too', async () => {
+  const { loader, answers, calls } = start()
+  loader.focus('ws')
+  await settled()
+  const read = async (mark: string, needsPush: boolean) => {
+    calls.length = 0
+    const stack = stackOf('APP-51') as Extract<StackView, { kind: 'stack' }>
+    stack.entries.at(-1)!.needsPush = needsPush
+    Object.assign(answers, { readMark: async () => mark, readStack: async () => stack })
+    await loader.look()
+    await settled()
+    return [...calls]
+  }
+  assert.deepEqual(await read('committed', true), ['git'])
+  assert.deepEqual(await read('pushed', false), ['git', 'prs'])
+  loader.stop()
+})
+
+test("it doesn't look while an action or a fetch is moving branches, or halfway through a rebase", async () => {
+  const fetch = later<{ ok: true }>()
+  let looks = 0
+  const { loader, answers, calls } = start({ fetchOrigin: () => fetch.promise, readMark: async () => (looks++, 'moved') })
+  loader.focus('ws')
+  await settled()
+  await loader.look()
+  assert.equal(looks, 0)
+  fetch.resolve({ ok: true })
+  await settled()
+  const release = loader.hold('ws')
+  await loader.look()
+  assert.equal(looks, 0)
+  await release()
+  await settled()
+  calls.length = 0
+  answers.readMark = async () => null as never
+  await loader.look()
+  assert.deepEqual(calls, [])
   loader.stop()
 })
