@@ -10,6 +10,7 @@ import { buttonsOf, type Button } from './buttons'
 import type { ClosingItem } from './closing-page'
 import type { ListItem } from './list-page'
 import { stackIn, type Loaded, type Problem, type Prs, type Stack } from './loader'
+import { nextStepOf } from './next-step'
 import { ownerOf, type Owner } from './owner'
 import { repairsOf, type Repair } from './repairs'
 import type { Result } from './result'
@@ -59,6 +60,8 @@ export type Page = {
   isBusy: boolean
   /** It's all done, so Refresh has nothing left to check. */
   isSettled?: boolean
+  /** What to do with the stack next. */
+  next?: Slot<string>
   /** The branches, top of the stack first; or why there are none. */
   body: Row[] | typeof WAITING | Notice
   /** The list of every stack; null on a stack's page. */
@@ -98,7 +101,7 @@ export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE, c
     // One opened from the list is known by name before it's read.
     const title = stackIn(loaded.workspace)?.key ?? (problem ? 'Stacked PRs' : WAITING)
     const body = problem ? { title: "Couldn't read the stack", text: problem.message ?? '', canRetry: true } : WAITING
-    return { ...page, title, subtitle: problem ? null : WAITING, body, buttons: problem ? null : WAITING }
+    return { ...page, title, subtitle: problem ? null : WAITING, body, next: problem ? null : WAITING, buttons: problem ? null : WAITING }
   }
   if (view.kind !== 'stack') {
     const text = view.kind === 'gone' ? 'No local repo has its branches any more.' : ''
@@ -111,6 +114,7 @@ export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE, c
     ticketUrl: view.ticketUrl ?? null,
     subtitle: others.length ? `${view.repo} · also in ${others.join(', ')}` : view.repo,
     body: rowsOf(view, loaded, now, { ...resolving(helping.agent), ...activity.progress }),
+    next: nextStepOf({ stack: view, owner: ownership(view, claims), prs: loaded.prs, agent: helping.agent }).text,
     owner: ownerOf(view, claims),
     repairs: repairsOf(view, loaded.prs, activity, helping.agent),
     buttons: buttonsOf({ stack: view, owner: ownership(view, claims), prs: loaded.prs, running: activity.running, agent: helping.agent, isFetching: loaded.waitingFor.includes('origin') })
@@ -125,7 +129,9 @@ function rowsOf(stack: Stack, loaded: Loaded, now: number, progress: Activity['p
   const hasHost = problems.prs?.reason !== 'no-host'
   const entries = new Map(stack.entries.map((entry) => [entry.branch, entry]))
   const place = placesOf(stack, prs)
-  return buildRows(stack, known, progress).map((row, i, all) => {
+  // A step changes a branch's state and nothing else: what's beside it stays put until the run is over.
+  const steps = new Map(buildRows(stack, known, progress).map((row) => [row.key, progress[row.key] && row.badges[0]]))
+  return buildRows(stack, known, {}).map((row, i, all) => {
     const at = row.label.lastIndexOf('_')
     const base = { key: row.key, isCurrent: row.current, isFaded: row.faded, ...place(row.key, all[i + 1]?.key) }
     if (row.isDefault) {
@@ -134,10 +140,14 @@ function rowsOf(stack: Stack, loaded: Loaded, now: number, progress: Activity['p
     }
     const entry = entries.get(row.key)!
     const pr = prs?.byBranch[row.key]
-    const [state, ...rest] = [...row.badges].sort((a, b) => SEVERITY.indexOf(b.tone) - SEVERITY.indexOf(a.tone))
+    const [worst, ...rest] = [...row.badges].sort((a, b) => SEVERITY.indexOf(b.tone) - SEVERITY.indexOf(a.tone))
+    const step = steps.get(row.key)
+    const says = (badge: Badge, parent: string | null) => (parent && badge.text === `${entry.behind} behind` ? parent : badge.text)
+    const inFull = (badge: Badge) => says(badge, entry.parent && `${entry.behind} behind ${entry.parent}`)
+    const state = step ? { ...step, text: step.text.replace('Claude Code ', '') } : worst && { ...worst, text: says(worst, behindWhat(entry, stack.defaultBranch)) }
     // Its own column says there's no PR.
     const elsewhere = base.link === 'apart' && entry.parent ? [`on ${entry.parent}`] : []
-    const detail = [...elsewhere, ...rest.map((badge) => badge.text), row.detail.replace(/( · )?no PR$/, '')].filter(Boolean).join(' · ')
+    const detail = [...elsewhere, ...rest.map(inFull), row.detail.replace(/( · )?no PR$/, '')].filter(Boolean).join(' · ')
     return {
       ...base,
       isBase: false,
@@ -148,7 +158,7 @@ function rowsOf(stack: Stack, loaded: Loaded, now: number, progress: Activity['p
       detail,
       ...linksOf(row, isWaiting, prs !== null, hasHost),
       more: [
-        { term: 'State', text: row.badges.length ? row.badges.map((badge) => badge.text).join(', ') : WAITING },
+        { term: 'State', text: row.badges.length ? row.badges.map(inFull).join(', ') : WAITING },
         { term: 'Sits on', text: entry.parent ?? 'Unknown: the branch below is gone' },
         ...(entry.originOnly.length ? [{ term: 'Only on origin', text: entry.originOnly.join(', ') }] : []),
         ...(entry.worktree ? [{ term: 'Checked out in', text: entry.worktree }] : []),
@@ -157,6 +167,13 @@ function rowsOf(stack: Stack, loaded: Loaded, now: number, progress: Activity['p
       ]
     }
   })
+}
+
+/** Short enough for the state's place: the base by name if that fits, and a branch by its number. */
+function behindWhat({ parent }: Stack['entries'][number], base: string | null): string | null {
+  if (!parent) return null
+  if (parent !== base) return `behind ${parent.slice(parent.lastIndexOf('_'))}`
+  return `behind ${parent.length <= 'develop'.length ? parent : 'base'}`
 }
 
 /**

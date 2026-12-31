@@ -7,7 +7,7 @@ import { showcase } from './showcase'
 
 type Request = 'agent.resolve' | 'agent.alive' | 'agent.focus' | 'agent.close' | 'repo.clean' | 'pr.retarget' | 'bitbucket.status' | 'bitbucket.connect' | 'bitbucket.disconnect' | 'closeout.check' | 'closeout.complete' | 'closeout.release' | 'closeout.delete' | 'git.mark' | 'stacks.list' | 'stacks.status' | 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
 /** What happened to the stack since: it's done to the answers, so git and the PRs agree. */
-type Twist = 'conflict' | 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'theirs' | 'wrong-target' | 'merged-into' | 'on-the-lowest' | 'APP-57-merged' | 'one-declined' | 'one-kept'
+type Twist = 'base-moved' | 'long-base' | 'conflict' | 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'theirs' | 'wrong-target' | 'merged-into' | 'on-the-lowest' | 'APP-57-merged' | 'one-declined' | 'one-kept'
 
 /** Orca's own neutral colors. */
 const THEMES = {
@@ -142,6 +142,7 @@ async function act(name: keyof typeof ACTIONS): Promise<unknown> {
   if (answer) return answer
   if (name === 'stack.restack' && stage.twists.delete('conflict')) return CONFLICT
   if (name === 'pr.retarget') stage.twists.delete('wrong-target')
+  if (name === 'stack.update') stage.twists.delete('base-moved')
   if (name === 'stack.fix') stage.twists.delete('merged-into')
   if (phases[1]) step(phases[1])
   if (twist) stage.twists.add(twist)
@@ -192,6 +193,7 @@ function twisted(name: Request, answer: any): unknown {
     if (twists.has('restacked')) Object.assign(top, { behind: 0, needsPush: !twists.has('pushed') })
     if (twists.has('middle-behind')) answer.entries.forEach((entry: { behind: number }, i: number) => (entry.behind = i === 1 ? 1 : 0))
     if (twists.has('shared')) answer.authors = { mine: 4, others: [{ name: 'Dana Reyes', commits: 2 }] }
+    if (twists.has('base-moved')) answer.entries[0].behind = 1
     if (twists.has('merged-into')) Object.assign(answer.entries[1], { mergedInto: answer.entries[0].branch, needsPush: false, behind: 0 })
     if (twists.has('theirs')) answer.authors = { mine: 0, others: [{ name: 'Dana Reyes', commits: 6 }] }
     if (twists.has('fourteen-branches')) {
@@ -218,6 +220,7 @@ function twisted(name: Request, answer: any): unknown {
       if (twists.has('bottom-landed') && i === 1) pr.destination = 'develop'
     })
   }
+  if (twists.has('long-base')) answer = JSON.parse(JSON.stringify(answer).replaceAll('"develop"', '"release/2026-winter-holidays"'))
   return twists.has('long-names') ? JSON.parse(JSON.stringify(answer).replaceAll('APP-51', LONG)) : answer
 }
 

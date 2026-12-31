@@ -151,3 +151,19 @@ test('a conflict can be handed to Claude Code, and then has nothing left to say 
   assert.deepEqual(log.slice(2), ['hold', 'resolve update', 'read', 'follow t1 on APP-51'])
   assert.equal(now().result, null)
 })
+
+test('a push that is known to be refused asks right away, and can still be made', async () => {
+  const moved = { ...stack, entries: stack.entries.map((entry, i) => ({ ...entry, behind: i ? 0 : 1 })) }
+  const { runner, log, now } = start()
+  await runner.start('ws', moved, { does: 'push' })
+  assert.equal(log.length, 0)
+  assert.deepEqual(now().result?.choices.map(({ does }) => does), ['update', 'push-anyway'])
+  await runner.start('ws', moved, { does: 'push-anyway' })
+  assert.ok(log.includes('push anyway'))
+})
+
+test('after a Restack on a base that moved on, Update is what is offered', async () => {
+  const { runner, now } = start()
+  await runner.start('ws', { ...stack, entries: stack.entries.map((entry, i) => ({ ...entry, behind: i === 1 ? 0 : 1 })) }, { does: 'restack' })
+  assert.deepEqual(now().result?.choices.map(({ does }) => does), ['update'])
+})

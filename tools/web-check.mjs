@@ -18,7 +18,7 @@ const SLOW = 'wait=1200,2500,2500'
  * aside slides on purpose, so that's kept apart, by branch: its steps, and what's in the card is measured from the card.
  */
 function watch() {
-  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, #accounts h2, #accounts input, #accounts label, #accounts button, #owner, #owner h2, #owner button, #repairs button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
+  const PARTS = '#next, #title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, #accounts h2, #accounts input, #accounts label, #accounts button, #owner, #owner h2, #owner button, #repairs button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
   const places = new WeakMap()
   const watched = { shift: 0, shifted: [], moved: {}, slides: {}, resized: {}, biggestStep: 0, animations: 0 }
   const heights = new WeakMap()
@@ -111,7 +111,14 @@ const STACK = 'stack=APP-51'
 const FITS = `[...document.querySelectorAll('#top .actions button, #result')].every((part) => {
   const { left, right, bottom } = part.getBoundingClientRect()
   return left >= 0 && right <= innerWidth && bottom <= innerHeight && part.scrollWidth <= part.clientWidth
-}) && [...document.querySelectorAll('.actions span, .tick span, .press, #owner button, .links .pill, .repos .pill')].every((text) => text.scrollWidth <= text.clientWidth + 1)`
+}) && [...document.querySelectorAll('.label > span, .state, .tick span, .press, #owner button, .links .pill, .repos .pill')].every((text) => text.scrollWidth <= text.clientWidth + 1)`
+/** Runs in the page: no words cut off, and every icon halfway down its button. */
+const BUTTONS_FIT = `[...document.querySelectorAll('#actions button')].every((button) => {
+  const words = button.querySelector('.label > span')
+  const icon = [...button.querySelectorAll('path')].find((path) => path.checkVisibility())?.getBoundingClientRect()
+  const { top, height } = button.getBoundingClientRect()
+  return words.scrollWidth <= words.clientWidth + 1 && words.scrollHeight <= words.clientHeight + 1 && height >= 34 && (!icon || Math.abs(icon.top + icon.height / 2 - top - height / 2) < 0.6)
+})`
 const MISFITS = `[...document.querySelectorAll('.links .pill, .repos .pill')].filter((text) => text.scrollWidth > text.clientWidth + 1).map((text) => text.textContent + ' ' + text.scrollWidth + '>' + text.clientWidth).join(', ')`
 const FINISHED = 'stack=APP-38'
 /** Runs in the page: how each row of the close-out page stands. */
@@ -246,9 +253,40 @@ const CASES = {
     await p.expectSlide('APP-51_3', -1)
     await p.expect(`document.querySelector('.is-off') === null && document.querySelector('.row').dataset.link === 'joined'`, 'the link to be back')
     await p.expect(FITS, 'the buttons and the result to fit')
+    await p.expect(BUTTONS_FIT, 'the icons to be in line')
     await p.press('push')
     await p.settle()
     await p.expect(`document.querySelector('#result').inert && document.querySelector('.state').textContent === 'in sync'`, 'a push that says no more')
+  },
+  'Restack on a develop that moved on, then Update and Push': async (p) => {
+    const push = `document.querySelector('[data-action="push"]')`
+    const isNext = (action) => p.expect(`document.querySelectorAll('.is-next').length === 1 && document.querySelector('.is-next').dataset.action === '${action}'`, `${action} to be next`)
+    await p.open(`${STACK}&twists=base-moved`)
+    await p.settle()
+    await p.js(`window.details = new Set(); const look = () => { details.add([...document.querySelectorAll('.detail')].map((detail) => detail.textContent).join('; ')); requestAnimationFrame(look) }; look()`)
+    await p.press('restack')
+    await p.settle()
+    await p.expect(`document.querySelector('#result .choices').textContent === 'Update from develop'`, 'Update to be what follows a Restack')
+    await p.expect(`${push}.ariaDisabled === 'true' && document.querySelector('#next').textContent === 'Update next. APP-51_1 is 1 commit behind develop.'`, 'Push to wait, and the page to say why')
+    await isNext('update')
+    await p.press('push')
+    await sleep(600)
+    await p.expect(`[...document.querySelectorAll('#result .choices button')].some((button) => button.textContent === 'Push anyway')`, 'a way to push anyway')
+    await p.press('update')
+    await p.settle()
+    await isNext('push')
+    await p.press('push')
+    await p.settle()
+    await p.expect(`details.size === 1`, "what's beside the states to stay the same all along")
+  },
+  'A base with a long name': async (p) => {
+    await p.open(`${STACK}&twists=long-base&${SLOW}`, { isReopened: true })
+    await p.settle()
+    await p.expect(BUTTONS_FIT, 'the buttons to show their words, with the icons in line')
+    await p.expect(`document.querySelector('[data-action="update"]').getBoundingClientRect().bottom < document.querySelector('[data-action="restack"]').getBoundingClientRect().top || innerWidth >= 900`, 'Update to have the row to itself')
+    await p.restart()
+    await p.press('update')
+    await p.settle()
   },
   'A conflict, handed to Claude Code': async (p) => {
     const says = (title) => until(() => p.js(`!document.querySelector('#result').inert && document.querySelector('#result h2').textContent === '${title}'`), title).then(() => sleep(300))
@@ -584,6 +622,8 @@ const LANDINGS = [
 const SHOTS = {
   'first-open': ['wait=60000,0,0', () => sleep(500)],
   joined: ['twists=restacked,pushed', (p) => p.settle()],
+  'base-moved': ['twists=restacked,base-moved', (p) => p.settle()],
+  'long-base': ['twists=long-base', (p) => p.settle()],
   'middle-off': ['twists=middle-behind', (p) => p.settle()],
   'git-only': ['wait=60,60000,60000', () => sleep(1000)],
   stack: ['', (p) => p.settle()],

@@ -34,7 +34,7 @@ test('a branch keeps places for its state, PR and CI until the PRs are read', ()
   const [top, middle] = rows({ prs: null })
   assert.equal(text(top.pr), 'waiting')
   assert.equal(text(top.ci), 'waiting')
-  assert.equal(text(top.state), '1 behind', 'what git found shows at once')
+  assert.equal(text(top.state), 'behind _2', 'what git found shows at once')
   assert.equal(text(middle.state), 'waiting', '"in sync" waits for the PRs')
 })
 
@@ -46,7 +46,8 @@ test('the rows are the same ones, in the same order, before and after the PRs', 
 test('a branch says its worst state, and its number is kept apart from its name', () => {
   const [top] = rows()
   assert.deepEqual([top.name, top.number], ['APP-51', '_3'])
-  assert.equal(text(top.state), '1 behind')
+  assert.equal(text(top.state), 'behind _2')
+  assert.match(text(top.more[0].text as never) ?? String(top.more[0].text), /1 behind APP-51_2/)
   assert.equal(text(top.pr), '#303 draft')
   assert.equal(text(top.ci), 'CI failed')
   assert.equal(top.title, 'APP-51_3')
@@ -56,6 +57,23 @@ test("PRs that can't be read free their places, and the status says why", () => 
   const failed = { prs: null, problems: { prs: { reason: 'failed' as const, host: 'GitHub' as const, message: 'no network' } } }
   assert.equal(text(rows(failed)[0].pr), 'PR not read')
   assert.deepEqual(pageOf(loaded(failed), NOW).status, { tone: 'warning', text: "Couldn't read PRs from GitHub.", reason: 'no network' })
+})
+
+test('while branches move, only their state changes', () => {
+  const step = (phase: 'rebased' | 'pushed' | 'resolving') => {
+    const activity = { key: 'APP-51', running: 'restack' as const, result: null, progress: { 'APP-51_3': { branch: 'APP-51_3', phase, from: 'cd24e98', to: '19d4fa2' } } }
+    return (pageOf(loaded(), NOW, activity).body as Row[])[0]
+  }
+  const [before] = rows()
+  assert.deepEqual([step('rebased'), step('pushed'), step('resolving')].map((row) => [text(row.state), row.detail]), [['rebased', before.detail], ['pushed', before.detail], ['resolving…', before.detail]])
+})
+
+test('a branch says what it is behind: the base by name if there is room, or a branch by its number', () => {
+  const state = (base: string) => {
+    const entries = stack.entries.map((entry, i) => ({ ...entry, behind: i ? 0 : 1, parent: i ? entry.parent : base }))
+    return text(rows({ view: { ...stack, defaultBranch: base, entries } }).at(-2)!.state)
+  }
+  assert.deepEqual([state('develop'), state('release/2026')], ['behind develop', 'behind base'])
 })
 
 test('old PRs that stay after a failure say how old they are', () => {

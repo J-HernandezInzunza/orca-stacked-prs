@@ -84,6 +84,7 @@ won't tell you.
 | `lister.ts` | the same for the list of every stack |
 | `closer.ts` | closing a stack out: checking what would happen, then doing it one row at a time |
 | `owner.ts` | whose a stack is, when it has someone else's commits |
+| `next-step.ts` | what to do with a stack next, and why |
 | `agent.ts` | Claude Code on a conflict: how it's doing, and what it says |
 | `repairs.ts` | what one press can put right about a stack's PRs |
 | `accounts.ts` | Bitbucket's account and the Jira team |

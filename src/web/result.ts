@@ -1,7 +1,8 @@
 // What an action left to say, and the ways to go on from there. No DOM. A push that went through says nothing: the branches
 // already do.
-import type { FixResult, HandedOver, PushResult, RestackResult } from '../restack'
+import type { FixResult, HandedOver, PushResult, RestackResult, StaleBase } from '../restack'
 import type { Fix, RetargetResult, StackAuthors } from '../protocol'
+import { commits } from './next-step'
 import type { Tone } from './page'
 
 /** Something the person can do with a stack. `take-origin` takes origin's copy of a branch. */
@@ -33,7 +34,7 @@ export type Result = {
   agent?: HandedOver
 }
 
-export function restackResult(action: 'restack' | 'update', result: RestackResult, base: string): Result {
+export function restackResult(action: 'restack' | 'update', result: RestackResult, base: string, stale: StaleBase | null = null): Result {
   const isUpdate = action === 'update'
   if (result.kind === 'refused') return { tone: 'warning', title: isUpdate ? "Can't update" : "Can't restack", lines: [result.detail], choices: [] }
   if (result.kind === 'conflict') return conflict(action, result)
@@ -42,6 +43,11 @@ export function restackResult(action: 'restack' | 'update', result: RestackResul
     const title = isUpdate ? `Already on the latest ${base}` : 'Already stacked'
     const lines = isUpdate ? ['Nothing to move.', ...dropped] : ['Every branch sits on the one below.']
     return { tone: 'neutral', title, lines, choices: [], isBrief: !dropped.length }
+  }
+  // Restack left the base as it was, so a push would be refused.
+  if (stale && !isUpdate) {
+    const lines = [`Moved ${result.moved.join(', ')}.`, `${stale.branch} is ${commits(stale.behind)} behind ${base}, so update before you push.`]
+    return { tone: 'success', title: 'Restacked', lines, choices: [{ does: 'update', label: `Update from ${base}` }] }
   }
   return {
     tone: 'success',
@@ -72,7 +78,7 @@ export function pushResult({ pushed, failed, staleBase, held, notOnParent, merge
   }
   if (staleBase) {
     const { branch, behind, defaultBranch: base } = staleBase
-    const line = `${branch} is ${behind} ${behind === 1 ? 'commit' : 'commits'} behind ${base}. Update first, or every branch gets pushed again after it.`
+    const line = `${branch} is ${commits(behind)} behind ${base}. Update first, or every branch gets pushed again after it.`
     return warn(`${base} moved`, [line], [{ does: 'update', label: `Update from ${base}` }, { does: 'push-anyway', label: 'Push anyway' }])
   }
   if (!failed.length) return null

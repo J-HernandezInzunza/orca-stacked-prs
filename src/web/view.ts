@@ -55,6 +55,7 @@ export function createView(handlers: Handlers) {
   const reason = find<HTMLElement>('#reason')
   const stack = find<HTMLOListElement>('#stack')
   const notice = find<HTMLElement>('#notice')
+  const nextStep = find<HTMLElement>('#next')
   const owner = find<HTMLElement>('#owner')
   const repairList = find<HTMLElement>('#repairs')
   const repairs = createRows(repairList, { leaving: find('#repairs-leaving'), make: () => copyOf('#repair'), focus: (row) => (row?.querySelector('button') ?? refresh).focus() })
@@ -91,7 +92,7 @@ export function createView(handlers: Handlers) {
   }
   find<HTMLElement>('#top').onclick = (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>('button[data-action]')
-    if (button && button.ariaDisabled !== 'true') handlers.act(button.dataset.action as ButtonAction)
+    if (button && (button.ariaDisabled !== 'true' || 'canAsk' in button.dataset)) handlers.act(button.dataset.action as ButtonAction)
   }
   owner.onclick = (event) => {
     const button = (event.target as Element).closest('button')
@@ -144,6 +145,9 @@ export function createView(handlers: Handlers) {
     if (page.items) list.draw(page.items)
     if (page.closing) closing.draw(page.closing)
     if (page.accounts) accounts.draw(page.accounts)
+    nextStep.hidden = !page.next
+    if (page.next) fill(nextStep, page.next)
+    if (typeof page.next === 'string') nextStep.title = page.next
     drawOwner(page.owner)
     drawRepairs(page.repairs ?? [])
     if (page.place === 'stack') drawRows(isNotice ? [] : (page.body as Row[] | typeof WAITING), page.title !== shown || isWaiting)
@@ -230,14 +234,19 @@ export function createView(handlers: Handlers) {
   /** Each button has a place, and what's in it can change: Close out takes over Update's. */
   function drawActions(places: HTMLElement, buttons: Page['buttons']): void {
     places.classList.toggle('is-off', buttons === null)
-    for (const [i, element] of (Array.from(places.children) as HTMLElement[]).entries()) {
+    for (const [i, element] of Array.from(places.querySelectorAll('button')).entries()) {
       const button = buttons === WAITING ? undefined : buttons?.[i]
       if (button) setData(element, 'action', button.action)
       // Like Refresh, it's never truly disabled: the one that was pressed keeps the focus while it runs.
       element.ariaDisabled = button && !button.blocked ? null : 'true'
       element.classList.toggle('is-running', button?.isRunning ?? false)
       element.title = button?.blocked ?? ''
-      if (button) find('span', element).textContent = button.text
+      if (!button) continue
+      element.toggleAttribute('data-can-ask', !!button.canAsk)
+      element.classList.toggle('is-next', button.isNext)
+      const label = find<HTMLElement>('.label', element)
+      if (button.widest) setData(label, 'widest', button.widest)
+      find('span', label).textContent = button.text
     }
   }
 
