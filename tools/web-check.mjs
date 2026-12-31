@@ -28,6 +28,8 @@ function watch() {
   window.watched = watched
   new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
+      // Chrome counts a glide beside a state as a jump, though it starts where it was. `look` measures those itself.
+      if (entry.sources.length && entry.sources.every(({ node }) => node?.matches?.('.about .detail'))) continue
       watched.shift += entry.value
       for (const { node, previousRect: from, currentRect: to } of entry.sources) {
         const said = document.querySelector('#result h2').textContent
@@ -64,7 +66,7 @@ function watch() {
       const card = part.closest('.card')
       const aside = card ? parseFloat(getComputedStyle(card).translate) || 0 : 0
       // What's beside a state is measured from it: the two may only move as one.
-      const state = part.matches('#stack .detail') ? part.previousElementSibling.getBoundingClientRect().right : 0
+      const state = part.matches('.about .detail') ? part.previousElementSibling.getBoundingClientRect().right : 0
       const place = { left: left - (state || aside), top: part.closest('#top') ? top : top + scrollY }
       const before = places.get(part)
       places.set(part, place)
