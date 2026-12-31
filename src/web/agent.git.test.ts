@@ -120,6 +120,7 @@ test('halfway through the rebase it is still at work, and once it landed it can 
   assert.equal(await look(), 'restacked')
   orca.state = 'done'
   follower.onStatus({ terminalId: 'term-1', state: 'done' })
+  while ((await look()) === 'restacked') await new Promise((resolve) => setTimeout(resolve, 100))
   assert.equal(await look(), 'finished')
 })
 

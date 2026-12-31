@@ -69,7 +69,7 @@ h1 a { text-decoration: underline; text-decoration-color: var(--line); text-unde
 .actions .is-running path, [data-action="update"] .for-close-out, [data-action="close-out"] .for-update { display: none; }
 .actions .is-running svg { border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: turn 0.8s linear infinite; }
 
-#result { position: fixed; z-index: 2; right: 12px; bottom: 12px; left: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; max-width: 736px; max-height: 60vh; padding: 8px 8px 12px 14px; overflow-y: auto; border: 1px solid color-mix(in srgb, var(--tone) 55%, var(--line)); border-radius: 10px; background: var(--orca-popover, var(--page)); box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); transition: translate 200ms ease-out, opacity 200ms ease-out; }
+#result { position: fixed; z-index: 2; right: 12px; bottom: 12px; left: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; max-width: 736px; max-height: 60vh; padding: 8px 8px 12px 14px; overflow-y: auto; border: 1px solid color-mix(in srgb, var(--tone) 55%, var(--line)); border-radius: 10px; background: var(--orca-popover, var(--page)); box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); transition: translate 200ms ease-out, opacity 200ms ease-out; will-change: translate; }
 #result { --tone: var(--neutral); }
 #result[data-tone="success"] { --tone: var(--success); }
 #result[data-tone="accent"] { --tone: var(--accent); }

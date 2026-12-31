@@ -27,7 +27,7 @@ export type AgentDeps = {
   readStack(target: Target): Promise<StackView>
   isClean(target: { key: string; repo: string }): Promise<boolean>
   /** Whether its terminal is still there, and Orca's state for it if it has one. */
-  ask(target: { key: string; repo: string; terminalId: string; workspaceId?: string }): Promise<{ alive: boolean; state?: OrcaState }>
+  ask(target: { key: string; repo?: string; terminalId: string; workspaceId?: string }): Promise<{ alive: boolean; state?: OrcaState }>
   showTerminal(terminalId: string): Promise<unknown>
   closeTerminal(terminalId: string): Promise<unknown>
   /** It got further, so its stack may have changed too. */
@@ -41,6 +41,9 @@ export function createFollower(deps: AgentDeps) {
   let agents: Agents = {}
   /** Those put away while at work, by their state then: news brings them back. */
   const putAway = new Map<string, Agent['state']>()
+  /** Counts each one's checks, so an answer that a newer check overtook is dropped. */
+  const latest = new Map<string, number>()
+  const checking = new Set<string>()
   const isRead = deps.recall().then((kept) => {
     agents = { ...kept, ...agents }
     deps.show()
@@ -64,22 +67,28 @@ export function createFollower(deps: AgentDeps) {
     const key = keyOf(agent)
     if (!key) return
     if (isAsked) putAway.delete(agent.terminalId)
-    const stack = await deps.readStack({ key, repo: agent.repo })
+    const { terminalId, workspaceId, repo } = agent
+    const mine = (latest.get(terminalId) ?? 0) + 1
+    latest.set(terminalId, mine)
+    // Orca first: once it says it's done, git read after that has all of it. The other way round, it could look unfinished.
+    const asked = orca ? { alive: true, state: orca } : await deps.ask({ key, repo, terminalId, workspaceId })
+    const stack = await deps.readStack({ key, repo })
     const notYet = stack.kind === 'stack' ? notOnParent(stack, agent.branches) : agent.branches
-    const target = stack.kind === 'stack' ? { key, repo: stack.repo } : null
-    const [isClean, asked] = await Promise.all([
-      target && !notYet.length ? deps.isClean(target) : false,
-      target && !orca ? deps.ask({ ...target, terminalId: agent.terminalId, workspaceId: agent.workspaceId }) : { alive: true, state: orca }
-    ])
-    const place = placeOf(agent.terminalId)
-    if (place === undefined) return
+    const isClean = stack.kind === 'stack' && !notYet.length && (await deps.isClean({ key, repo: stack.repo }))
+    const place = placeOf(terminalId)
+    if (place === undefined || mine !== latest.get(terminalId)) return
     const seen = { isAlive: asked.alive, orca: asked.state, notYet, isClean }
     const next = nextOf(agents[place], seen)
     put(place, next && isAsked && next.state === 'working' ? { ...next, note: whyNotYet(seen) } : next)
   }
 
   /** What can't be read now is looked at again later, and the page says itself when git or Orca can't be reached. */
-  const tryCheck = (...args: Parameters<typeof check>) => check(...args).catch(() => {})
+  async function tryCheck(...args: Parameters<typeof check>): Promise<void> {
+    const [{ terminalId }] = args
+    checking.add(terminalId)
+    await check(...args).catch(() => {})
+    checking.delete(terminalId)
+  }
 
   return {
     /** The one at work on a stack, or done with it. */
@@ -99,7 +108,8 @@ export function createFollower(deps: AgentDeps) {
     async look(stack: Stack, isAsked = false): Promise<void> {
       await isRead
       const agent = on(stack)
-      if (agent && agent.state !== 'closed') await tryCheck(agent, { isAsked })
+      // One nobody asked for doesn't take over from one on its way.
+      if (agent && agent.state !== 'closed' && (isAsked || !checking.has(agent.terminalId))) await tryCheck(agent, { isAsked })
     },
     /** News from Orca, about any agent in any workspace. */
     onStatus({ terminalId, state }: { terminalId?: string; state: OrcaState }): void {

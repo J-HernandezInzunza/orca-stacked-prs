@@ -53,6 +53,20 @@ test('when Orca says it is done, git says whether the stack is', async () => {
   assert.deepEqual(log, ['changed', 'changed'])
 })
 
+test('news that it is done overtakes a check from before that', async () => {
+  let answer = (_: Stack) => {}
+  const reads = [new Promise<Stack>((resolve) => (answer = resolve)), Promise.resolve(restacked)]
+  const { follower, state } = await start({}, { readStack: () => reads.shift()! })
+  const before = follower.look(stack)
+  await settled()
+  follower.onStatus({ terminalId: 't1', state: 'done' })
+  await settled()
+  assert.equal(state(), 'finished')
+  answer(stack)
+  await before
+  assert.equal(state(), 'finished')
+})
+
 test("another agent's news is not about it", async () => {
   const { follower, state } = await start()
   follower.onStatus({ terminalId: 't2', state: 'waiting' })
