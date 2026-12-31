@@ -31,7 +31,7 @@
         <button id="why" type="button" aria-expanded="false" aria-controls="reason">Why?</button>
       </div>
       <div id="reason" class="fold"><p></p></div>
-      <!-- Shown by the script, which knows how much room Update needs. -->
+      <!-- This and the line under it are shown by the script, which knows how much room Update needs. -->
       <div id="actions" class="actions is-off" role="group" aria-label="Stack actions">
         <button type="button" data-action="update"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="for-update" d="M12 3v12M7 10l5 5 5-5M4 20h16" /><path class="for-close-out" d="m5 13 4 4L19 7" /></svg><span class="label" data-widest="Update from develop"><span>Update</span></span></button>
         <div class="pair">
@@ -50,7 +50,7 @@
 
     <!-- One page at a time, each with a place of its own, so turning to the other moves nothing. -->
     <main id="branches">
-      <p id="next" aria-live="polite"></p>
+      <p id="next" aria-live="polite" hidden></p>
       <div id="leaving" class="leaving" aria-hidden="true"></div>
       <ol id="stack" class="rows" aria-label="Branches, top of the stack first"></ol>
       <section id="owner" class="part" aria-live="polite" hidden><h2></h2><p></p><div><button type="button"></button><button type="button"></button></div></section>
