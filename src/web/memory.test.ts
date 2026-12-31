@@ -1,4 +1,5 @@
 import { assert, test } from 'orca/testing'
+import type { Stack } from './loader'
 import { createMemory } from './memory'
 
 function storage() {
@@ -6,6 +7,15 @@ function storage() {
   return { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value) }
 }
 const shown = { view: { kind: 'standalone' as const, branch: 'develop' }, viewReadAt: 1, prs: null, prsReadAt: null }
+
+test('the last base outlives a look at a branch without a stack', () => {
+  const memory = createMemory(storage())
+  assert.equal(memory.recallBase(), null)
+  const stack = { kind: 'stack', defaultBranch: 'release/2026' } as unknown as Stack
+  memory.remember('a', { ...shown, view: stack })
+  memory.remember('b', shown)
+  assert.equal(memory.recallBase(), 'release/2026')
+})
 
 test('each workspace gets back what it showed, and where it was left', () => {
   const memory = createMemory(storage())

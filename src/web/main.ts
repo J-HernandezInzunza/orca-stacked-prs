@@ -5,6 +5,7 @@ import { ownership, type Claims } from '../stack-list'
 import { createAccounts } from './accounts'
 import { accountsPageOf } from './accounts-page'
 import { createFollower, type Agents } from './agent'
+import { roomFor } from './buttons'
 import { createCloser } from './closer'
 import { closingPageOf, REMOVE } from './closing-page'
 import { listPageOf } from './list-page'
@@ -224,7 +225,7 @@ const view = createView({
   },
   showOlder: lister.showOlder,
   toggled: (open) => memory.rememberPlace(workspace(), { open })
-})
+}, roomFor(memory.recallBase()))
 
 const loader = createLoader({
   readStack: (where) => orca.plugin.request('stack.get', stackIn(where) ?? {}),

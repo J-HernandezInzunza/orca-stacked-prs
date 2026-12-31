@@ -23,7 +23,6 @@ export type Button = {
   widest?: string
 }
 
-/** Until the base is known, room for this: a shorter name then moves nothing. */
 const TYPICAL = 'Update from develop'
 const DOING: Record<StackAction, string> = { update: 'Updating…', restack: 'Restacking…', push: 'Pushing…' }
 export const NAMES: Record<Action, string> = { update: 'Update', restack: 'Restack', push: 'Push', 'take-origin': "Take origin's", repair: 'A fix' }
@@ -36,6 +35,12 @@ const WHOSE: Record<Ownership, string | null> = {
 }
 
 type Now = { stack: Stack; owner: Ownership; prs: Prs | null; running: Action | null; agent?: Agent | null; isFetching: boolean }
+
+/** The words Update keeps room for, on a base. A name shorter than most gets as much, so it moves nothing when it comes in. */
+export function roomFor(base: string | null): string {
+  const words = `Update from ${base ?? ''}`
+  return words.length < TYPICAL.length ? TYPICAL : words
+}
 
 export function buttonsOf(now: Now): Button[] {
   const { stack, running } = now
@@ -56,7 +61,7 @@ export function buttonsOf(now: Now): Button[] {
     blocked: busy ?? reasons[action],
     isNext: !busy && next === action
   }))
-  buttons[0].widest = idle.update.length < TYPICAL.length ? TYPICAL : idle.update
+  buttons[0].widest = roomFor(base)
   // The worker would refuse it too, but can be told to push anyway.
   buttons[2].canAsk = !busy && !!reasons.push && reasons.push === whyStale(stack)
   // Update has nothing left to do by then. The page it opens reads every repo's PRs before anything runs.

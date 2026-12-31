@@ -49,6 +49,11 @@ export function createMemory(storage: Pick<Storage, 'getItem' | 'setItem'> | nul
   return {
     recall: (workspace: string | null): Remembered | null => find(workspace)?.shown ?? null,
     remember: (workspace: string | null, { view, viewReadAt, prs, prsReadAt }: Remembered) => update(workspace, { shown: { view, viewReadAt, prs, prsReadAt } }),
+    /** The base of the stack that was shown last: likely the next one's too, before Orca has said which that is. */
+    recallBase(): string | null {
+      const bases = readAll().map(([, { shown }]) => (shown?.view?.kind === 'stack' ? shown.view.defaultBranch : null))
+      return bases.reverse().find((base) => base) ?? null
+    },
     recallPlace: (workspace: string | null) => ({ open: find(workspace)?.open ?? [], scroll: find(workspace)?.scroll ?? 0 }),
     rememberPlace: (workspace: string | null, place: { open?: string[]; scroll?: number }) => update(workspace, place),
     recallList: () => read<RememberedList>(LIST_KEY),

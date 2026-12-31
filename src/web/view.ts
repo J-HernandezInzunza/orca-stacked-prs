@@ -40,7 +40,9 @@ const PUT_AWAY: Step = { does: 'dismiss' }
 /** How many rows stand in for a stack that hasn't been read. */
 const STAND_INS = 3
 
-export function createView(handlers: Handlers) {
+/** `updateRoom` is what Update keeps room for until its base is known. */
+export function createView(handlers: Handlers, updateRoom: string) {
+  setData(find<HTMLElement>('[data-action="update"] .label'), 'widest', updateRoom)
   const title = find<HTMLElement>('#title')
   const subtitle = find<HTMLElement>('#subtitle')
   const refresh = find<HTMLButtonElement>('#refresh')
