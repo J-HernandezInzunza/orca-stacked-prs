@@ -17,9 +17,10 @@ const SLOW = 'wait=1200,2500,2500'
  * aside slides on purpose, so that's kept apart, by branch: its steps, and what's in the card is measured from the card.
  */
 function watch() {
-  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, #accounts h2, #accounts input, #accounts label, #accounts button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
+  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, #accounts h2, #accounts input, #accounts label, #accounts button, #owner, #owner h2, #owner button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
   const places = new WeakMap()
-  const watched = { shift: 0, shifted: [], moved: {}, slides: {}, biggestStep: 0, animations: 0 }
+  const watched = { shift: 0, shifted: [], moved: {}, slides: {}, resized: {}, biggestStep: 0, animations: 0 }
+  const heights = new WeakMap()
   const asides = new Map()
   window.watched = watched
   new PerformanceObserver((list) => {
@@ -37,6 +38,13 @@ function watch() {
       asides.set(key, aside)
       if (step) (watched.slides[key] ??= []).push(Math.round(step * 10) / 10)
     }
+    // Why something under it moved.
+    for (const part of document.querySelectorAll('.row, #owner > *')) {
+      const { height } = part.getBoundingClientRect()
+      const before = heights.get(part)
+      heights.set(part, height)
+      if (before && height && Math.abs(height - before) >= 0.5) watched.resized[part.dataset.key ?? `owner ${part.localName}`] = `${before} to ${height}`
+    }
     for (const part of document.querySelectorAll(PARTS)) {
       if (!part.checkVisibility({ visibilityProperty: true })) {
         places.delete(part)
@@ -51,7 +59,7 @@ function watch() {
       if (!before) continue
       const step = Math.max(Math.abs(place.left - before.left), Math.abs(place.top - before.top))
       if (step < 0.5) continue
-      const name = part.id ? `#${part.id}` : `.${part.classList[0]}`
+      const name = part.id ? `#${part.id}` : part.classList[0] ? `.${part.classList[0]}` : part.localName
       watched.moved[name] = Math.max(watched.moved[name] ?? 0, Math.round(step))
       watched.biggestStep = Math.max(watched.biggestStep, Math.round(step))
     }
@@ -79,7 +87,7 @@ function player(tab, url, width) {
     /** Presses one of the stack's buttons, from the keyboard's focus. */
     press: (action) => js(`{ const button = document.querySelector('[data-action="${action}"]'); button.focus(); button.click() }`),
     /** From here on only: what came before was someone else's case. */
-    restart: () => js('Object.assign(watched, { shift: 0, shifted: [], moved: {}, slides: {}, biggestStep: 0, animations: 0 })'),
+    restart: () => js('Object.assign(watched, { shift: 0, shifted: [], moved: {}, slides: {}, resized: {}, biggestStep: 0, animations: 0 })'),
     /** Only this branch's card slid, all one way, in small steps. */
     async expectSlide(branch, way) {
       const slides = await js('watched.slides')
@@ -99,7 +107,7 @@ const STACK = 'stack=APP-51'
 const FITS = `[...document.querySelectorAll('#top .actions button, #result')].every((part) => {
   const { left, right, bottom } = part.getBoundingClientRect()
   return left >= 0 && right <= innerWidth && bottom <= innerHeight && part.scrollWidth <= part.clientWidth
-}) && [...document.querySelectorAll('.actions span, .tick span, .press, .links .pill, .repos .pill')].every((text) => text.scrollWidth <= text.clientWidth + 1)`
+}) && [...document.querySelectorAll('.actions span, .tick span, .press, #owner button, .links .pill, .repos .pill')].every((text) => text.scrollWidth <= text.clientWidth + 1)`
 const MISFITS = `[...document.querySelectorAll('.links .pill, .repos .pill')].filter((text) => text.scrollWidth > text.clientWidth + 1).map((text) => text.textContent + ' ' + text.scrollWidth + '>' + text.clientWidth).join(', ')`
 const FINISHED = 'stack=APP-38'
 /** Runs in the page: how each row of the close-out page stands. */
@@ -433,6 +441,30 @@ const CASES = {
     await until(() => p.js(`${MARKS} === 'done,done,done,done'`), 'the branch to go')
     await p.settle()
   },
+  'A shared stack, claimed and taken back': async (p) => {
+    await p.open(`${FINISHED}&twists=shared&${SLOW}`)
+    await p.settle()
+    await p.expect(`document.querySelector('[data-action="close-out"]').ariaDisabled === 'true'`, 'Close out to wait for its owner')
+    await p.js(`document.querySelector('#owner button').focus(); document.querySelector('[data-does="mine"]').click()`)
+    await sleep(300)
+    await p.expect(`document.querySelector('[data-action="close-out"]').ariaDisabled === null && document.activeElement.dataset.does === 'undo'`, 'Close out to be ready, and the focus on Undo')
+    await p.js(`document.querySelector('[data-does="undo"]').click()`)
+    await sleep(300)
+    await p.js(`document.querySelector('[data-does="not-mine"]').click()`)
+    await sleep(300)
+    await p.expect(`document.querySelector('[data-does="forget"]').checkVisibility()`, 'a way to forget it')
+    await p.expect(`document.querySelector('#owner p').scrollHeight <= document.querySelector('#owner p').clientHeight && [...document.querySelectorAll('#owner button')].every((button) => button.scrollWidth <= button.clientWidth)`, 'the words to fit')
+  },
+  "Someone else's stack, forgotten": async (p) => {
+    await p.open(`${FINISHED}&twists=theirs`)
+    await p.settle()
+    await p.js(`document.querySelector('[data-does="forget"]').click()`)
+    await p.settle()
+    await p.expect(`${MARKS} === 'waiting,waiting,waiting' && document.querySelector('#subtitle').textContent.startsWith('Forget')`, 'what it will do, without the workspaces')
+    await p.press('run')
+    await p.settle()
+    await p.expect(`${MARKS} === 'done,done,done'`, 'all of it done')
+  },
   'Bitbucket connected from the warning, and back': async (p) => {
     await p.open(`${STACK}&twists=signed-out`)
     await p.settle()
@@ -521,6 +553,7 @@ const SHOTS = {
   'all-failed': ['fail=stack.get', (p) => p.settle()],
   'long-names': ['twists=long-names', (p) => p.settle()],
   list: ['stack=none', (p) => p.settle()],
+  shared: ['twists=shared', (p) => p.settle()],
   accounts: ['twists=signed-out', (p) => p.settle().then(() => p.js(`document.querySelector('#why').click()`)).then(() => p.settle())],
   'accounts-connected': ['stack=none', (p) => p.settle().then(() => p.js(`document.querySelector('#settings').click()`)).then(() => p.settle())],
   'close-out': [`${FINISHED}&twists=one-kept`, (p) => p.settle().then(() => p.press('close-out')).then(() => p.settle())],
@@ -556,8 +589,9 @@ const results = await Promise.all(
       for (const [name, play] of Object.entries(CASES)) {
         try {
           await play(p)
-          const { shift, shifted, moved } = await p.js('watched')
+          const { shift, shifted, moved, resized } = await p.js('watched')
           const parts = Object.entries(moved).map(([part, px]) => `${part} ${px}px`)
+          if (parts.length) parts.push(...Object.entries(resized).map(([part, change]) => `${part} went from ${change}px`))
           // Chrome's own word on what shifted, for what the parts above don't cover.
           if (shift && !parts.length) parts.push(...new Set(shifted))
           found[name] = shift || parts.length ? `${shift.toFixed(4)} (${parts.join(', ')})` : '0'

@@ -187,6 +187,16 @@ main { margin-top: 6px; }
 #stacks .row > .open svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: rotate var(--quick); }
 #stacks .row > .open[aria-expanded="true"] svg { rotate: 90deg; }
 
+/* Whose a stack is, when it isn't only yours. */
+#owner { margin-top: 4px; padding: 10px 12px 12px; border: 1px dashed var(--line); border-radius: 9px; }
+#owner h2 { overflow: hidden; font-size: 13px; font-weight: 600; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+#owner p { height: 36px; overflow: hidden; color: var(--neutral); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+/* Two places, so a button that changes its words doesn't push the other. */
+#owner div { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-width: 340px; margin-top: 8px; }
+#owner button { min-height: 28px; padding: 3px 12px; border: 1px solid var(--line); border-radius: 7px; background: none; font-weight: 500; cursor: pointer; }
+#owner button:hover { background: var(--orca-accent, light-dark(#eee, #333)); }
+#owner button.is-risky { border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--danger); }
+
 /* The close-out page. Room is kept for the longest summary, so what's under it stays put when a tick changes the words. */
 #closing-summary { height: 60px; margin-bottom: 8px; overflow: hidden; line-height: 20px; }
 :is(#closing, #accounts) h2 { padding-top: 6px; font-size: 13px; font-weight: 600; line-height: 20px; }
@@ -253,7 +263,8 @@ pre { margin-top: 4px; padding: 8px 10px; overflow-x: auto; border: 1px solid va
   .actions button { padding: 0 2px; font-size: 12px; }
   .actions svg { display: none; }
   #closing-summary { height: 120px; }
-  #team-note, #accounts .detail { height: 54px; }
+  #team-note, #accounts .detail, #owner p { height: 54px; }
+  #owner div { grid-template-columns: 1fr; align-content: start; min-height: 62px; }
   :is(#closing, #accounts) .detail { height: 36px; line-height: 18px; white-space: normal; }
   :root { --aside: 12px; }
   /* The ring says it; the words stay for screen readers. */

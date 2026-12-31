@@ -13,7 +13,7 @@ const stackWith = (...changes: Partial<StackEntry>[]): Stack => {
   return { ...stack, entries: stack.entries.map((entry, i) => ({ ...entry, ...changes[i] })) }
 }
 const buttons = (stack: Stack, now: Partial<Parameters<typeof buttonsOf>[0]> = {}) => {
-  const [update, restack, push] = buttonsOf({ stack, prs, running: null, isFetching: false, ...now })
+  const [update, restack, push] = buttonsOf({ stack, owner: 'mine', prs, running: null, isFetching: false, ...now })
   return { update, restack, push }
 }
 const onParents = { behind: 0 }

@@ -42,7 +42,7 @@ function start(changes: Partial<CloserDeps> = {}) {
     ...changes
   } as CloserDeps
   const closer = createCloser({
-    check: (key) => (calls.push('check'), answers.check(key)),
+    check: (input) => (calls.push('check'), answers.check(input)),
     complete: (input) => (calls.push(`complete ${input.path}`), answers.complete(input)),
     release: (input) => (calls.push(`${input.how} ${input.path}`), answers.release(input)),
     remove: (copy) => (calls.push(`delete ${copy.branch} ${copy.side}${copy.optIn ? ' opted in' : ''}${copy.anyway ? ' anyway' : ''}`), answers.remove(copy)),
@@ -92,6 +92,21 @@ test('ticking Remove the workspaces removes them instead of moving them', async 
   await settled(closer)
   assert.ok(calls.includes('remove /work/APP-38'))
   assert.equal(closer.now()?.run?.removed.length, 1)
+})
+
+test('Forget says so with every request', async () => {
+  const modes: unknown[] = []
+  const note = ({ mode }: { mode?: string }) => void modes.push(mode)
+  const { closer } = start({
+    check: async (input) => (note(input), checked(plan({ workspaces: [], mode: 'forget' }))),
+    release: async (input) => (note(input), { ok: true }),
+    remove: async (input) => (note(input), { ok: true, restore: null })
+  })
+  closer.open({ ...stack, mode: 'forget' })
+  await settled(closer)
+  closer.run()
+  await settled(closer)
+  assert.deepEqual(modes, ['forget', 'forget', 'forget', 'forget'])
 })
 
 test('a declined branch goes only when ticked', async () => {

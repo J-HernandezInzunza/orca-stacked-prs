@@ -2,6 +2,7 @@
 import type { Action } from './runner'
 import type { Prs, Stack } from './loader'
 import { closable } from '../closeout-view'
+import type { Ownership } from '../stack-list'
 import { parentLost } from '../tree'
 
 export type StackAction = Extract<Action, 'restack' | 'push' | 'update'>
@@ -18,7 +19,14 @@ export type Button = {
 const DOING: Record<StackAction, string> = { update: 'Updating…', restack: 'Restacking…', push: 'Pushing…' }
 export const NAMES: Record<Action, string> = { update: 'Update', restack: 'Restack', push: 'Push', 'take-origin': "Take origin's" }
 
-type Now = { stack: Stack; prs: Prs | null; running: Action | null; isFetching: boolean }
+/** Why a stack isn't yours to close out. */
+const WHOSE: Record<Ownership, string | null> = {
+  mine: null,
+  shared: 'Say whose stack this is first, under its branches.',
+  'not-mine': "Only its owner closes it out. You can forget it on this machine, under its branches."
+}
+
+type Now = { stack: Stack; owner: Ownership; prs: Prs | null; running: Action | null; isFetching: boolean }
 
 export function buttonsOf(now: Now): Button[] {
   const { stack, running } = now
@@ -37,7 +45,7 @@ export function buttonsOf(now: Now): Button[] {
     blocked: running ? `${NAMES[running]} is running.` : reasons[action]
   }))
   // Update has nothing left to do by then. The page it opens reads every repo's PRs before anything runs.
-  if (closable(stack.entries, now.prs)) buttons[0] = { action: 'close-out', text: 'Close out…', isRunning: false, blocked: running ? `${NAMES[running]} is running.` : null }
+  if (closable(stack.entries, now.prs)) buttons[0] = { action: 'close-out', text: 'Close out…', isRunning: false, blocked: running ? `${NAMES[running]} is running.` : WHOSE[now.owner] }
   return buttons
 }
 

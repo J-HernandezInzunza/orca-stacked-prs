@@ -2,12 +2,14 @@
 // badge, which tone) are tree.ts's, shared with the components panel.
 import { KNOWN_HOSTS, type PrInfo } from '../pr-host'
 import type { StackView } from '../protocol'
+import { ownership, type Claims } from '../stack-list'
 import { buildRows, parentLost, type Badge, type StackRowView } from '../tree'
 import type { AccountsPart } from './accounts-page'
 import { buttonsOf, type Button } from './buttons'
 import type { ClosingItem } from './closing-page'
 import type { ListItem } from './list-page'
 import { stackIn, type Loaded, type Problem, type Prs, type Stack } from './loader'
+import { ownerOf, type Owner } from './owner'
 import type { Result } from './result'
 import { IDLE, type Activity } from './runner'
 
@@ -61,6 +63,8 @@ export type Page = {
   items: ListItem[] | typeof WAITING | null
   /** The close-out page: what it comes to, and each part of it. */
   closing?: { summary: Slot<string>; items: ClosingItem[] | typeof WAITING } | null
+  /** Under the branches of a stack with someone else's commits. */
+  owner?: Owner | null
   /** The Bitbucket and Jira page. */
   accounts?: AccountsPart
   /** What can be done with the stack; null without one. */
@@ -74,7 +78,7 @@ const SLOW_MS = 8_000
 /** A check that's over sooner than this isn't worth changing the words for. */
 export const NOTICED_MS = 500
 
-export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE): Page {
+export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE, claims: Claims = {}): Page {
   const { view } = loaded
   const status = statusOf(loaded, now)
   const isBusy = loaded.since !== null
@@ -99,7 +103,8 @@ export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE): 
     ticketUrl: view.ticketUrl ?? null,
     subtitle: others.length ? `${view.repo} · also in ${others.join(', ')}` : view.repo,
     body: rowsOf(view, loaded, now, activity),
-    buttons: buttonsOf({ stack: view, prs: loaded.prs, running: activity.running, isFetching: loaded.waitingFor.includes('origin') })
+    owner: ownerOf(view, claims),
+    buttons: buttonsOf({ stack: view, owner: ownership(view, claims), prs: loaded.prs, running: activity.running, isFetching: loaded.waitingFor.includes('origin') })
   }
 }
 

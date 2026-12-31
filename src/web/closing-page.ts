@@ -17,6 +17,10 @@ export type ClosingItem = { key: string } & (
   | { kind: 'note'; text: string }
   | { kind: 'restore'; repo: string; commands: string }
 )
+const WORDS = {
+  'close-out': { name: 'Close out', action: 'Close out', doing: 'Closing out…', nothing: "There's nothing to close out yet." },
+  forget: { name: 'Forget on this machine', action: 'Forget', doing: 'Forgetting…', nothing: "There's nothing to forget." }
+}
 /** The tick that isn't about one branch. */
 export const REMOVE = 'remove-workspaces'
 
@@ -28,7 +32,7 @@ export function closingPageOf(closing: Closing, now: number): Page {
     place: 'closing',
     title: closing.key,
     ticketUrl: null,
-    subtitle: `Close out · ${plan ? [...new Set(plan.branches.map(({ repo }) => repo))].join(', ') || closing.repo : closing.repo}`,
+    subtitle: `${WORDS[closing.mode ?? 'close-out'].name} · ${plan ? [...new Set(plan.branches.map(({ repo }) => repo))].join(', ') || closing.repo : closing.repo}`,
     status: statusOf(closing, now),
     isBusy: since !== null || run?.status === 'running',
     isSettled: run?.status === 'done',
@@ -44,16 +48,17 @@ function summaryOf(plan: Plan, { run, optIn, remove }: Closing): string {
   return run?.status === 'done' ? doneSummary(plan, run, optIn) : summary(plan, optIn, remove).text
 }
 
-function buttonsOf(plan: Plan | null, { run, optIn, since }: Closing): Button[] {
+function buttonsOf(plan: Plan | null, { run, optIn, since, mode }: Closing): Button[] {
+  const { name, action, doing, nothing } = WORDS[mode ?? 'close-out']
   const isRunning = run?.status === 'running'
   const isGone = !!plan && closedOutCompletely(plan, run, optIn)
-  const back: Button = { action: 'back', text: 'Back to stack', isRunning: false, blocked: isRunning ? 'Close out is running.' : isGone ? 'Nothing of the stack is left.' : null }
+  const back: Button = { action: 'back', text: 'Back to stack', isRunning: false, blocked: isRunning ? `${name} is running.` : isGone ? 'Nothing of the stack is left.' : null }
   if (run?.status === 'done') return [back, { action: 'list', text: 'All stacks', isRunning: false, blocked: null }]
   let blocked: string | null = null
-  if (isRunning) blocked = 'Close out is running.'
+  if (isRunning) blocked = `${name} is running.`
   else if (since !== null) blocked = 'Checking what would happen first.'
-  else if (!plan) blocked = "There's nothing to close out yet."
-  return [back, { action: 'run', text: isRunning ? 'Closing out…' : run ? 'Carry on' : 'Close out', isRunning, blocked }]
+  else if (!plan) blocked = nothing
+  return [back, { action: 'run', text: isRunning ? doing : run ? 'Carry on' : action, isRunning, blocked }]
 }
 
 function itemsOf(plan: Plan, closing: Closing): ClosingItem[] {
@@ -79,9 +84,10 @@ function itemsOf(plan: Plan, closing: Closing): ClosingItem[] {
       const key = releaseKey(release)
       items.push(work(`checkout:${key}`, releaseName(release), releaseRow(release, run?.releases[key], remove), releaseRow(release, undefined, remove)))
     }
-    if (!cli && canRemove) items.push({ key: 'note:cli', kind: 'note', text: "Marking workspaces Completed or removing them needs Orca's CLI. Turn it on in Settings, under Stacked PRs." })
+    if (!cli && canRemove) items.push({ key: 'note:cli', kind: 'note', text: `${plan.mode === 'forget' ? 'Removing the workspaces' : 'Marking workspaces Completed or removing them'} needs Orca's CLI. Turn it on in Settings, under Stacked PRs.` })
   }
-  items.push({ key: 'heading:branches', kind: 'heading', text: 'Delete the branches', note: 'Only what its PR merged. Each one can be put back with a command.' })
+  const branches = plan.mode === 'forget' ? { text: 'Delete the local branches', note: "Origin and its PRs aren't touched. Each one can be put back with a command." } : { text: 'Delete the branches', note: 'Only what its PR merged. Each one can be put back with a command.' }
+  items.push({ key: 'heading:branches', kind: 'heading', ...branches })
   const isOneRepo = new Set(plan.branches.map(({ repo }) => repo)).size === 1
   for (const branch of plan.branches) {
     const id = optKey(branch)

@@ -42,7 +42,7 @@ const tips = (origin: string) => ({
 const branchAt = (path: string) => f.git('-C', path, 'branch', '--show-current')
 
 /** Opens the page on the repo as it is now, with its worker behind it. */
-async function openPage(origin: string, prs?: RawPr[]) {
+async function openPage(origin: string, { prs, mode }: { prs?: RawPr[]; mode?: 'forget' } = {}) {
   const bin = join(dirname(f.repo), 'bin')
   mkdirSync(bin, { recursive: true })
   const script = (name: string, text: string) => {
@@ -75,7 +75,7 @@ async function openPage(origin: string, prs?: RawPr[]) {
   const worker = await mountWorker(main, { host })
   stop = () => worker.deactivate()
   const closer = createCloser({
-    check: (key) => worker.request('closeout.check', { key }),
+    check: (input) => worker.request('closeout.check', input),
     complete: (input) => worker.request('closeout.complete', input),
     release: (input) => worker.request('closeout.release', input),
     remove: (copy) => worker.request('closeout.delete', copy),
@@ -108,7 +108,7 @@ async function openPage(origin: string, prs?: RawPr[]) {
       return commands.split('\n').filter(Boolean).length
     }
   }
-  closer.open({ key: KEY, repo: 'back' })
+  closer.open({ key: KEY, repo: 'back', mode })
   await page.settle()
   assert.equal(closer.now()!.check?.view.kind, 'plan', JSON.stringify(closer.now()))
   assert.deepEqual(closer.now()!.check!.steps.filter(({ state }) => state !== 'done'), [], 'every repo was really fetched')
@@ -228,7 +228,7 @@ test("a teammate's commit on origin after the merge is never deleted", async () 
   const prs = [1, 2, 3].map((n) => pr(n, `${KEY}_${n}`, 'develop', 'MERGED', false, f.git('rev-parse', `refs/remotes/origin/${KEY}_${n}`)))
   changeOnOrigin(f, `${KEY}_2`, () => f.commit('from-a-teammate'))
   const theirs = f.git('rev-parse', `origin/${KEY}_2`)
-  const page = await openPage(origin, prs)
+  const page = await openPage(origin, { prs })
   await page.run()
   assert.equal(page.closer.now()!.run?.status, 'done')
   assert.match(tips(origin).origin, new RegExp(`^${theirs}\\trefs/heads/${KEY}_2$`))
@@ -238,7 +238,7 @@ test('a declined branch stays unless it is ticked, and then comes back with its 
   const { origin } = mergedStack()
   const prs = [1, 2, 3].map((n) => pr(n, `${KEY}_${n}`, 'develop', n === 3 ? 'DECLINED' : 'MERGED', false, f.git('rev-parse', `refs/remotes/origin/${KEY}_${n}`)))
   const before = tips(origin)
-  const page = await openPage(origin, prs)
+  const page = await openPage(origin, { prs })
   await page.run()
   assert.match(tips(origin).local, new RegExp(`^${KEY}_3 \\w+$`))
   page.putBack()
@@ -263,5 +263,25 @@ test("a workspace that can't be removed stops it before any branch goes", async 
   await page.run()
   assert.equal(page.closer.now()!.run?.status, 'stopped')
   assert.ok(existsSync(workspace))
+  assert.deepEqual(tips(origin), before)
+})
+
+test("a teammate's stack is forgotten here only, and what origin doesn't have stays", async () => {
+  f = makeFixture()
+  makeStack(f, KEY, 3)
+  f.commit('not-on-origin')
+  f.git('checkout', '-q', 'develop')
+  const origin = f.git('remote', 'get-url', 'origin')
+  const before = tips(origin)
+  // Every commit so far is someone else's now. One of yours on develop shows that the address is right.
+  f.git('config', 'user.email', 'me@example.com')
+  f.git('commit', '-q', '--allow-empty', '--author', 'Me <me@example.com>', '-m', 'mine')
+  f.git('push', '-q')
+  const page = await openPage(origin, { prs: [], mode: 'forget' })
+  await page.run()
+  assert.equal(page.closer.now()!.run?.status, 'done')
+  assert.equal(tips(origin).origin, before.origin)
+  assert.match(tips(origin).local, new RegExp(`^${KEY}_3 \\w+$`), 'its last commit is only here')
+  assert.equal(page.putBack(), 2)
   assert.deepEqual(tips(origin), before)
 })

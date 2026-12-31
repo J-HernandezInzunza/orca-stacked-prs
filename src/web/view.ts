@@ -7,6 +7,7 @@ import { createListView } from './list-view'
 import { WAITING, type Notice, type Page, type Pill, type Row, type Slot } from './page'
 import { copyOf, fill, fillPill, find, isCalm, QUICK, setData, setOpen, still } from './parts'
 import type { ClosingStep, Result, Step } from './result'
+import type { OwnerStep } from './owner'
 import { arrowKeys, createRows } from './rows'
 
 export type Handlers = {
@@ -17,6 +18,8 @@ export type Handlers = {
   /** On the close-out page: ticks a choice, or presses one that asks first. */
   tick(id: string, isOn: boolean): void
   press(id: string): void
+  /** Says whose the stack is, or forgets it. */
+  own(step: OwnerStep): void
   /** Goes to the Bitbucket and Jira page, and what can be done there. */
   showAccounts(): void
   connect(email: string, token: string): Promise<boolean>
@@ -51,6 +54,7 @@ export function createView(handlers: Handlers) {
   const reason = find<HTMLElement>('#reason')
   const stack = find<HTMLOListElement>('#stack')
   const notice = find<HTMLElement>('#notice')
+  const owner = find<HTMLElement>('#owner')
   const result = find<HTMLElement>('#result')
   const list = createListView({ open: handlers.openStack, showOlder: handlers.showOlder })
   const accounts = createAccountsView(handlers)
@@ -80,6 +84,10 @@ export function createView(handlers: Handlers) {
   find<HTMLElement>('#top').onclick = (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>('button[data-action]')
     if (button && button.ariaDisabled !== 'true') handlers.act(button.dataset.action as ButtonAction)
+  }
+  owner.onclick = (event) => {
+    const button = (event.target as Element).closest('button')
+    if (button) handlers.own(button.dataset.does as OwnerStep)
   }
   result.onclick = (event) => {
     const button = (event.target as Element).closest('button')
@@ -123,6 +131,7 @@ export function createView(handlers: Handlers) {
     if (page.items) list.draw(page.items)
     if (page.closing) closing.draw(page.closing)
     if (page.accounts) accounts.draw(page.accounts)
+    drawOwner(page.owner)
     if (page.place === 'stack') drawRows(isNotice ? [] : (page.body as Row[] | typeof WAITING), page.title !== shown || isWaiting)
     if (isNotice) drawNotice(page.body as Notice)
     // Its button goes with it, so whoever pressed that lands on the first branch.
@@ -172,6 +181,22 @@ export function createView(handlers: Handlers) {
   refresh.addEventListener('animationiteration', () => {
     if (refresh.ariaBusy !== 'true') refresh.classList.remove('turning')
   })
+
+  /** At the page's end, so nothing makes way when it's drawn. Its buttons keep their places, and so the focus. */
+  function drawOwner(next: Page['owner']): void {
+    owner.hidden = !next
+    if (!next) return
+    fill(find('h2', owner), next.title)
+    fill(find('p', owner), next.text)
+    for (const [i, button] of Array.from(owner.querySelectorAll('button')).entries()) {
+      const choice = next.choices[i]
+      button.hidden = !choice
+      if (!choice) continue
+      setData(button, 'does', choice.does)
+      button.classList.toggle('is-risky', !!choice.isRisky)
+      fill(button, choice.label)
+    }
+  }
 
   /** Each button has a place, and what's in it can change: Close out takes over Update's. */
   function drawActions(places: HTMLElement, buttons: Page['buttons']): void {

@@ -83,6 +83,7 @@ won't tell you.
 | `loader.ts` | when each part of a stack is read, and what stays on screen meanwhile |
 | `lister.ts` | the same for the list of every stack |
 | `closer.ts` | closing a stack out: checking what would happen, then doing it one row at a time |
+| `owner.ts` | whose a stack is, when it has someone else's commits |
 | `accounts.ts` | Bitbucket's account and the Jira team |
 | `page.ts`, `list-page.ts`, `closing-page.ts`, `accounts-page.ts` | what each page shows for what's been read, as plain data |
 | `view.ts`, `list-view.ts`, `closing-view.ts`, `accounts-view.ts`, `panel.css`, `index.html` | put that on screen by changing only what differs |
