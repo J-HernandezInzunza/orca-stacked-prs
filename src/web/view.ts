@@ -188,7 +188,7 @@ export function createView(handlers: Handlers) {
     if (!next) return
     fill(find('h2', owner), next.title)
     fill(find('p', owner), next.text)
-    for (const [i, button] of owner.querySelectorAll('button').entries()) {
+    for (const [i, button] of Array.from(owner.querySelectorAll('button')).entries()) {
       const choice = next.choices[i]
       button.hidden = !choice
       if (!choice) continue

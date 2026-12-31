@@ -10,7 +10,7 @@ export type Owner = {
   choices: { does: OwnerStep; label: string; isRisky?: boolean }[]
 }
 
-const FORGET = { does: 'forget' as const, label: 'Forget on this machine…', isRisky: true }
+const FORGET = { does: 'forget' as const, label: 'Forget it here…', isRisky: true }
 
 /** Null for a stack that's all yours. */
 export function ownerOf(stack: Stack, claims: Claims): Owner | null {
