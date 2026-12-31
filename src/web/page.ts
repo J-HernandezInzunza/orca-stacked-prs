@@ -10,6 +10,7 @@ import type { ClosingItem } from './closing-page'
 import type { ListItem } from './list-page'
 import { stackIn, type Loaded, type Problem, type Prs, type Stack } from './loader'
 import { ownerOf, type Owner } from './owner'
+import { repairsOf, type Repair } from './repairs'
 import type { Result } from './result'
 import { IDLE, type Activity } from './runner'
 
@@ -65,6 +66,8 @@ export type Page = {
   closing?: { summary: Slot<string>; items: ClosingItem[] | typeof WAITING } | null
   /** Under the branches of a stack with someone else's commits. */
   owner?: Owner | null
+  /** After that, what one press can put right. Last, since they come with the PRs. */
+  repairs?: Repair[]
   /** The Bitbucket and Jira page. */
   accounts?: AccountsPart
   /** What can be done with the stack; null without one. */
@@ -104,6 +107,7 @@ export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE, c
     subtitle: others.length ? `${view.repo} · also in ${others.join(', ')}` : view.repo,
     body: rowsOf(view, loaded, now, activity),
     owner: ownerOf(view, claims),
+    repairs: repairsOf(view, loaded.prs, activity),
     buttons: buttonsOf({ stack: view, owner: ownership(view, claims), prs: loaded.prs, running: activity.running, isFetching: loaded.waitingFor.includes('origin') })
   }
 }

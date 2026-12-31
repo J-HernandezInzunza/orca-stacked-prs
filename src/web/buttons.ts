@@ -17,7 +17,7 @@ export type Button = {
 }
 
 const DOING: Record<StackAction, string> = { update: 'Updating…', restack: 'Restacking…', push: 'Pushing…' }
-export const NAMES: Record<Action, string> = { update: 'Update', restack: 'Restack', push: 'Push', 'take-origin': "Take origin's" }
+export const NAMES: Record<Action, string> = { update: 'Update', restack: 'Restack', push: 'Push', 'take-origin': "Take origin's", repair: 'A fix' }
 
 /** Why a stack isn't yours to close out. */
 const WHOSE: Record<Ownership, string | null> = {

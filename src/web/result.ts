@@ -1,7 +1,7 @@
 // What an action left to say, and the ways to go on from there. No DOM. A push that went through says nothing: the branches
 // already do.
 import type { FixResult, PushResult, RestackResult } from '../restack'
-import type { StackAuthors } from '../protocol'
+import type { Fix, RetargetResult, StackAuthors } from '../protocol'
 import type { Tone } from './page'
 
 /** Something the person can do with a stack. `take-origin` takes origin's copy of a branch. */
@@ -9,6 +9,9 @@ export type Step =
   | { does: 'restack' | 'update' | 'push' | 'push-anyway' | 'push-overwrite' | 'dismiss' }
   | { does: 'take-origin'; branch: string }
   | { does: 'show-terminal'; terminalId: string }
+  | RepairStep
+/** Puts one branch's PR right (repairs.ts). */
+export type RepairStep = { does: 'retarget' | 'keep-merge' | 'undo-merge' | 'fold-merge'; branch: string }
 /** Something the person can do on the close-out page. `delete-anyway` names the branch by its repo too (`optKey`). */
 export type ClosingStep = { does: 'carry-on' } | { does: 'delete-anyway'; branch: string }
 /** A step offered as a button in a result. */
@@ -73,9 +76,22 @@ export function pushResult({ pushed, failed, staleBase, held, notOnParent, merge
   return { tone: 'danger', title: 'Push failed', lines, choices: [] }
 }
 
-export function takeOriginResult(result: FixResult): Result {
-  if (!result.ok) return { tone: 'danger', title: "Couldn't take origin's", lines: [result.message], choices: [] }
-  return { tone: 'success', title: "Took origin's", lines: [result.detail], choices: [] }
+const FIXED: Record<Fix, [done: string, failed: string]> = {
+  'take-origin': ["Took origin's", "Couldn't take origin's"],
+  'keep-merge': ['Merge kept', "Couldn't keep the merge"],
+  'undo-merge': ['Merge undone', "Couldn't undo the merge"],
+  'fold-merge': ['Folded', "Couldn't fold it"]
+}
+
+export function fixResult(fix: Fix, result: FixResult): Result {
+  const [done, failed] = FIXED[fix]
+  if (!result.ok) return { tone: 'danger', title: failed, lines: [result.message], choices: [] }
+  return { tone: 'success', title: done, lines: [result.detail], choices: [] }
+}
+
+/** One that went well needs no words: its repair goes, and the branch says so. */
+export function retargetResult(result: RetargetResult): Result | null {
+  return result.ok ? null : { tone: 'danger', title: "Couldn't retarget the PR", lines: [result.message], choices: [] }
 }
 
 /** Asked before a push that rewrites branches someone else has commits on. */

@@ -19,6 +19,7 @@ function start(changes: Partial<RunnerDeps> = {}) {
     update: async () => (log.push('update'), stacked),
     push: async ({ anyway, overwrite }) => (log.push(`push${anyway ? ' anyway' : ''}${overwrite ? ' overwrite' : ''}`), clean),
     fix: async ({ branch, fix }) => (log.push(`${fix} ${branch}`), { ok: true, detail: '' }),
+    retarget: async ({ branch }) => (log.push(`retarget ${branch}`), { ok: true, id: 1, destination: '' }),
     showTerminal: async (id) => log.push(`show ${id}`),
     othersOn: async () => null,
     hold: () => (log.push('hold'), async () => void log.push('read')),
@@ -117,4 +118,21 @@ test('"nothing to do" goes away by itself', async () => {
   assert.equal(now().result?.title, 'Already stacked')
   await settled(40)
   assert.equal(now().result, null)
+})
+
+test('a repair runs like any action, says which one it is, and has words only when they help', async () => {
+  const { runner, log, now } = start()
+  const done = runner.start('ws', stack, { does: 'retarget', branch: 'APP-51_2' })
+  assert.deepEqual([now().running, now().repair], ['repair', { does: 'retarget', branch: 'APP-51_2' }])
+  await done
+  assert.deepEqual([now().repair, now().result], [null, null], 'the branch itself says it went well')
+  await runner.start('ws', stack, { does: 'undo-merge', branch: 'APP-51_2' })
+  assert.equal(now().result?.title, 'Merge undone')
+  assert.deepEqual(log.filter((line) => line.includes('APP')), ['retarget APP-51_2', 'undo-merge APP-51_2'])
+})
+
+test("a PR that can't be retargeted says why", async () => {
+  const { runner, now } = start({ retarget: async () => ({ ok: false, message: 'Not allowed.' }) })
+  await runner.start('ws', stack, { does: 'retarget', branch: 'APP-51_2' })
+  assert.deepEqual([now().result?.tone, now().result?.lines], ['danger', ['Not allowed.']])
 })

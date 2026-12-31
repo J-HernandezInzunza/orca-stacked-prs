@@ -49,7 +49,9 @@
     <main id="branches">
       <div id="leaving" class="leaving" aria-hidden="true"></div>
       <ol id="stack" class="rows" aria-label="Branches, top of the stack first"></ol>
-      <section id="owner" aria-live="polite" hidden><h2></h2><p></p><div><button type="button"></button><button type="button"></button></div></section>
+      <section id="owner" class="part" aria-live="polite" hidden><h2></h2><p></p><div><button type="button"></button><button type="button"></button></div></section>
+      <div id="repairs-leaving" class="leaving" aria-hidden="true"></div>
+      <ul id="repairs" class="rows" aria-label="To put right"></ul>
     </main>
     <main id="stacks" hidden>
       <div id="cards-leaving" class="leaving" aria-hidden="true"></div>
@@ -159,6 +161,9 @@
       <li class="row"><label class="tick"><input type="checkbox" /><span></span></label><button class="press" type="button" hidden></button><p class="why"></p></li>
     </template>
     <template id="restore"><li class="row"><p class="text"></p><pre tabindex="0"></pre></li></template>
+    <template id="repair">
+      <li class="row"><section class="part"><h2></h2><p></p><div><button type="button"></button><button type="button"></button></div></section></li>
+    </template>
     <template id="note"><li class="row"><p class="text"></p></li></template>
   </body>
 </html>
