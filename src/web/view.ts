@@ -237,10 +237,18 @@ export function createView(handlers: Handlers) {
     }
   }
 
+  /** News takes the place of what's there: it slides to its own height, since its foot stays put, and fades in if it's other news. */
+  function followOn(last: { title: string; height: number }, title: string): void {
+    result.animate([{ translate: `0 ${result.offsetHeight - last.height}px` }, { translate: '0 0' }], { duration: QUICK, easing: 'ease-out' })
+    if (title === last.title) return
+    for (const part of Array.from(result.children)) part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: QUICK })
+  }
+
   function drawResult(next: Result | null): void {
     if (next === shownResult) return
     // One that's leaving keeps its words while it slides away.
     const hadFocus = result.contains(document.activeElement)
+    const last = shownResult && { title: shownResult.title, height: result.offsetHeight }
     shownResult = next
     result.inert = next === null
     if (next) {
@@ -256,6 +264,7 @@ export function createView(handlers: Handlers) {
         })
       )
       if (hadFocus) find<HTMLElement>('button', result).focus()
+      if (last && !isCalm()) followOn(last, next.title)
     } else if (hadFocus) refresh.focus()
     // Room to scroll the last branches out from under it.
     document.body.style.paddingBottom = next ? `${result.offsetHeight + 24}px` : ''
