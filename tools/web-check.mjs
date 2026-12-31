@@ -27,7 +27,10 @@ function watch() {
   new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
       watched.shift += entry.value
-      for (const { node } of entry.sources) watched.shifted.push(node?.id || node?.className || node?.nodeName)
+      for (const { node, previousRect: from, currentRect: to } of entry.sources) {
+        const said = document.querySelector('#result h2').textContent
+        watched.shifted.push(`${node?.id || node?.className || node?.nodeName} from ${from.top}, ${from.height} high, to ${to.top}, ${to.height} high, at "${said}"`)
+      }
     }
   }).observe({ type: 'layout-shift', buffered: true })
   const look = () => {
