@@ -36,8 +36,6 @@ export type Handlers = {
 
 /** How long the stand-ins take to show (panel.css): an answer before that has nothing to replace. */
 const UNSEEN = 150
-/** How long the result takes to slide away, as in panel.css. */
-const SLIDE_MS = 200
 const PUT_AWAY: Step = { does: 'dismiss' }
 /** How many rows stand in for a stack that hasn't been read. */
 const STAND_INS = 3
@@ -75,7 +73,8 @@ export function createView(handlers: Handlers) {
   let isWaiting = true
   let waitingSince = performance.now()
   let shownResult: Result | null = null
-  let swapping: ReturnType<typeof setTimeout> | undefined
+  /** The last one is still sliding away. */
+  let isLeaving = false
   /** The result had the focus, so its next words or Refresh get it. */
   let hadFocus = false
 
@@ -246,19 +245,18 @@ export function createView(handlers: Handlers) {
   function drawResult(next: Result | null): void {
     if (next === shownResult) return
     hadFocus ||= result.contains(document.activeElement)
-    const isOther = !!shownResult && !!next && (swapping !== undefined || shownResult.title !== next.title)
+    const isOther = !!shownResult && !!next && (isLeaving || shownResult.title !== next.title)
     shownResult = next
-    clearTimeout(swapping)
-    swapping = undefined
     if (!isOther || isCalm()) return putResult(next)
+    // Once it's gone, whatever is the news by then comes in.
+    if (isLeaving) return
+    isLeaving = true
     result.inert = true
-    swapping = setTimeout(() => {
-      swapping = undefined
-      putResult(next)
-    }, SLIDE_MS)
+    void Promise.allSettled(result.getAnimations().map((slide) => slide.finished)).then(() => isLeaving && putResult(shownResult))
   }
 
   function putResult(next: Result | null): void {
+    isLeaving = false
     // One that's leaving keeps its words while it slides away.
     result.inert = next === null
     if (next) {
