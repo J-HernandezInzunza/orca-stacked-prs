@@ -239,7 +239,8 @@ export function createView(handlers: Handlers) {
 
   /** News takes the place of what's there: it slides to its own height, since its foot stays put, and fades in if it's other news. */
   function followOn(last: { title: string; height: number }, title: string): void {
-    result.animate([{ translate: `0 ${result.offsetHeight - last.height}px` }, { translate: '0 0' }], { duration: QUICK, easing: 'ease-out' })
+    // Added to where it is, in case it's still on its way in.
+    result.animate([{ translate: `0 ${result.offsetHeight - last.height}px` }, { translate: '0 0' }], { duration: QUICK, easing: 'ease-out', composite: 'add' })
     if (title === last.title) return
     for (const part of Array.from(result.children)) part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: QUICK })
   }

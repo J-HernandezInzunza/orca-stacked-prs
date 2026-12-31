@@ -248,7 +248,7 @@ const CASES = {
     await p.expect(`document.querySelector('#result').inert && document.querySelector('.state').textContent === 'in sync'`, 'a push that says no more')
   },
   'A conflict, handed to Claude Code': async (p) => {
-    const says = (title) => until(() => p.js(`!document.querySelector('#result').inert && document.querySelector('#result h2').textContent === '${title}'`), title)
+    const says = (title) => until(() => p.js(`!document.querySelector('#result').inert && document.querySelector('#result h2').textContent === '${title}'`), title).then(() => sleep(300))
     await p.open(`${STACK}&twists=conflict&${SLOW}`)
     await p.settle()
     await p.press('restack')
