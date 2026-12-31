@@ -1,6 +1,6 @@
 // What an action left to say, and the ways to go on from there. No DOM. A push that went through says nothing: the branches
 // already do.
-import type { FixResult, PushResult, RestackResult } from '../restack'
+import type { FixResult, HandedOver, PushResult, RestackResult } from '../restack'
 import type { Fix, RetargetResult, StackAuthors } from '../protocol'
 import type { Tone } from './page'
 
@@ -30,7 +30,7 @@ export type Result = {
   /** It only said nothing had to be done, so it goes away by itself. */
   isBrief?: boolean
   /** Claude Code took over, so agent.ts says the rest instead. */
-  agent?: { terminalId: string; branches: string[] }
+  agent?: HandedOver
 }
 
 export function restackResult(action: 'restack' | 'update', result: RestackResult, base: string): Result {

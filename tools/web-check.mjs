@@ -248,19 +248,23 @@ const CASES = {
     await p.expect(`document.querySelector('#result').inert && document.querySelector('.state').textContent === 'in sync'`, 'a push that says no more')
   },
   'A conflict, handed to Claude Code': async (p) => {
+    const says = (title) => until(() => p.js(`!document.querySelector('#result').inert && document.querySelector('#result h2').textContent === '${title}'`), title)
     await p.open(`${STACK}&twists=conflict&${SLOW}`)
     await p.settle()
     await p.press('restack')
-    await p.expect(`document.querySelector('#result .choices button')?.textContent === 'Resolve with Claude Code'`, 'the offer')
+    await says('Two branches change the same lines')
     await p.js(`document.querySelector('#result .choices button').focus(); document.querySelector('#result .choices button').click()`)
-    await p.expect(`document.querySelector('#result h2').textContent === 'Claude Code is on the conflict' && !document.querySelector('#result').inert`, 'it to be at work')
+    await says('Claude Code is on the conflict')
     await p.expect(`document.querySelectorAll('#actions [aria-disabled]').length === 3`, 'the buttons to wait')
     await p.js(`stage.setClaude('waiting')`)
-    await p.expect(`document.querySelector('#result').dataset.tone === 'warning'`, 'it to need you')
+    await says('Claude Code needs you')
     await p.js(`stage.twists.add('restacked'); stage.setClaude('done')`)
-    await p.expect(`document.querySelector('#result').dataset.tone === 'success' && document.querySelector('[data-key="APP-51_3"].is-off') === null`, 'it to be done, and the branch back on the stack')
+    await says('Claude Code resolved it')
+    await until(() => p.js(`document.querySelector('#stack .is-off') === null`), 'the branch to be back on the stack')
+    await p.settle()
     await p.js(`document.querySelector('#result .choices button').click()`)
-    await p.expect(`document.querySelector('#result').inert && stage.claude === 'closed'`, 'its session to be closed')
+    await until(() => p.js(`document.querySelector('#result').inert && stage.claude === 'closed'`), 'its session to be closed')
+    await sleep(400)
   },
   'Restack hits a conflict, and Push fails': async (p) => {
     await p.open(STACK)

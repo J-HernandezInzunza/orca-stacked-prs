@@ -104,7 +104,7 @@ async function claude(name: Request, { terminalId }: { terminalId: string }): Pr
   if (name === 'agent.focus') return { focused: !!stage.visited.push(terminalId) }
   stage.claude = name === 'agent.close' ? 'closed' : 'working'
   if (name === 'agent.close') return { closed: true }
-  return { ...CONFLICT, claude: undefined, agent: { terminalId: 'claude-1', branches: ['APP-51_3'] } }
+  return { ...CONFLICT, claude: undefined, agent: { terminalId: 'claude-1', branches: ['APP-51_3'], workspaceId: workspace } }
 }
 
 /** Bitbucket's account: connecting and disconnecting take effect, unless `stage.answer` says otherwise. */

@@ -919,7 +919,7 @@ test('set to start automatically, a conflict starts Claude Code in a new termina
   const worker = await mountWorker(main, { host })
   const result = await worker.request('stack.restack', { key: 'PROJ-1' })
   assert.equal(result.kind, 'conflict')
-  assert.deepEqual(result.kind === 'conflict' && result.agent, { terminalId: 'term-9', branches: ['PROJ-1_2'] })
+  assert.deepEqual(result.kind === 'conflict' && result.agent, { terminalId: 'term-9', branches: ['PROJ-1_2'], workspaceId: 'ws-1' })
   assert.deepEqual(host.callsOf('agent.launch'), [], "Orca's launcher can lose the prompt; it isn't used")
   const [params] = host.callsOf('terminal.create') as { workspaceId: string; title: string; command: string }[]
   assert.equal(params.workspaceId, 'ws-1')
@@ -963,7 +963,7 @@ test('by default a conflict only offers Claude Code; agent.resolve, once asked, 
   assert.equal(f.git('rev-parse', '--abbrev-ref', 'HEAD'), 'PROJ-1_2', 'aborted: the repo is as it was')
 
   const resolved = await worker.request('agent.resolve', { key: 'PROJ-1', action: 'restack' })
-  assert.deepEqual(resolved.kind === 'conflict' && resolved.agent, { terminalId: 'term-9', branches: ['PROJ-1_2'] })
+  assert.deepEqual(resolved.kind === 'conflict' && resolved.agent, { terminalId: 'term-9', branches: ['PROJ-1_2'], workspaceId: 'ws-1' })
   const [params] = host.callsOf('terminal.create') as { command: string }[]
   assert.match(params.command, /1\. git rebase --onto PROJ-1_1 [0-9a-f]{40} PROJ-1_2/, 'the plan re-derived from git, not taken from the panel')
   await worker.deactivate()

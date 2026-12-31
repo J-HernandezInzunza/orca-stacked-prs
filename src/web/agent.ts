@@ -3,19 +3,19 @@
 // today's panel keeps it too. No DOM.
 import { parseStackBranch } from '../names'
 import type { StackView } from '../protocol'
+import type { HandedOver } from '../restack'
 import type { Stack } from './loader'
 import type { Choice, Result, Step } from './result'
 
 /** What Orca calls the state of an agent. `done` is only about its turn: git says whether the stack is. */
 export type OrcaState = 'working' | 'blocked' | 'waiting' | 'done'
-export type Agent = {
-  terminalId: string
-  /** The branches it's putting on their parents again. */
-  branches: string[]
+export type Agent = HandedOver & {
   /** `restacked`: git says it landed, but Claude Code hasn't said it's done. `closed`: it landed and its terminal is gone. */
   state: 'working' | 'waiting' | 'stopped' | 'restacked' | 'finished' | 'closed'
   /** What a check someone asked for found still undone. */
   note?: string
+  /** It stopped because its terminal was closed. */
+  isGone?: boolean
   repo?: string
 }
 export type Agents = Record<string, Agent>
@@ -27,7 +27,7 @@ export type AgentDeps = {
   readStack(target: Target): Promise<StackView>
   isClean(target: { key: string; repo: string }): Promise<boolean>
   /** Whether its terminal is still there, and Orca's state for it if it has one. */
-  ask(target: { key: string; repo: string; terminalId: string }): Promise<{ alive: boolean; state?: OrcaState }>
+  ask(target: { key: string; repo: string; terminalId: string; workspaceId?: string }): Promise<{ alive: boolean; state?: OrcaState }>
   showTerminal(terminalId: string): Promise<unknown>
   closeTerminal(terminalId: string): Promise<unknown>
   /** It got further, so its stack may have changed too. */
@@ -69,7 +69,7 @@ export function createFollower(deps: AgentDeps) {
     const target = stack.kind === 'stack' ? { key, repo: stack.repo } : null
     const [isClean, asked] = await Promise.all([
       target && !notYet.length ? deps.isClean(target) : false,
-      target && !orca ? deps.ask({ ...target, terminalId: agent.terminalId }) : { alive: true, state: orca }
+      target && !orca ? deps.ask({ ...target, terminalId: agent.terminalId, workspaceId: agent.workspaceId }) : { alive: true, state: orca }
     ])
     const place = placeOf(agent.terminalId)
     if (place === undefined) return
@@ -90,10 +90,10 @@ export function createFollower(deps: AgentDeps) {
       return agent && putAway.get(agent.terminalId) !== agent.state ? resultOf(agent) : null
     },
     /** Claude Code was started on a stack's conflict. One that was there before is forgotten. */
-    follow(workspace: string | null, { key, repo }: Stack, { terminalId, branches }: Pick<Agent, 'terminalId' | 'branches'>): void {
+    follow(workspace: string | null, { key, repo }: Stack, handedOver: HandedOver): void {
       const last = on({ key, repo })
       if (last) put(placeOf(last.terminalId)!, null)
-      put(String(workspace), { terminalId, branches, state: 'working', repo })
+      put(String(workspace), { ...handedOver, state: 'working', repo })
     },
     /** Looks how it's doing: when its stack was read again, and now and then while it works. */
     async look(stack: Stack, isAsked = false): Promise<void> {
@@ -130,7 +130,7 @@ const isAtWork = ({ state }: Agent) => state === 'working' || state === 'waiting
 export function whyWait(agent: Agent | null): string | null {
   if (!agent) return null
   if (isAtWork(agent)) return 'Claude Code is resolving a conflict.'
-  return agent.state === 'stopped' ? 'Claude Code stopped halfway. Look in its terminal first.' : null
+  return agent.state === 'stopped' ? 'Claude Code stopped halfway. Its message says how to go on.' : null
 }
 
 /** The branches it's still working on, as a step of the stack's, so their rows say so. */
@@ -148,7 +148,7 @@ function nextOf(agent: Agent, { isAlive, orca, notYet, isClean }: Seen): Agent |
   // Once it's finished, a commit of yours below it doesn't unfinish it.
   if (agent.state === 'finished' && !isAlive) return null
   if (agent.state === 'finished' && orca !== 'working') return agent
-  if (!isAlive) return to(hasLanded ? 'closed' : 'stopped')
+  if (!isAlive) return hasLanded ? to('closed') : { ...to('stopped'), isGone: true }
   if (orca === 'done' || (agent.state === 'stopped' && !orca)) return to(hasLanded ? 'finished' : 'stopped')
   if (orca === 'waiting' || orca === 'blocked') return to('waiting')
   if (hasLanded && isClean) return to('restacked')
@@ -170,19 +170,22 @@ const CHECK: Choice = { does: 'check-agent', label: 'Check now' }
 const CLOSE: Choice = { does: 'close-agent', label: 'Close Claude Code' }
 const LANDED = 'Every branch sits on the one below again.'
 
-const SAYS: Record<Agent['state'], (branches: string, note?: string) => Result> = {
-  working: (branches, note = "It won't push. That stays with you.") => ({
+const SAYS: Record<Agent['state'], (branches: string, agent: Agent) => Result> = {
+  working: (branches, { note = "It won't push. That stays with you." }) => ({
     tone: 'accent',
     title: 'Claude Code is on the conflict',
     lines: [`It's redoing the rebase for ${branches}.`, note],
     choices: [SHOW, CHECK]
   }),
   waiting: (branches) => ({ tone: 'warning', title: 'Claude Code needs you', lines: [`It stopped to ask about ${branches}.`, 'Answer it in its terminal.'], choices: [SHOW] }),
-  stopped: (branches) => ({
+  stopped: (branches, { isGone }) => ({
     tone: 'warning',
     title: 'Claude Code stopped halfway',
-    lines: [`Still not on the one below: ${branches}.`, 'Look in its terminal, or put this away to try again.'],
-    choices: [SHOW, CHECK, CLOSE]
+    lines: [
+      `Still not on the one below: ${branches}.`,
+      isGone ? 'Its terminal is closed. If git is still in the middle of a rebase, git rebase --abort ends it. Then put this away and try again.' : 'Look in its terminal, or put this away to try again.'
+    ],
+    choices: isGone ? [CHECK] : [SHOW, CHECK, CLOSE]
   }),
   restacked: () => ({ tone: 'success', title: 'The stack looks restacked', lines: [LANDED, "Claude Code hasn't said it's done, so look in its terminal before you push."], choices: [SHOW, CLOSE] }),
   finished: () => ({ tone: 'success', title: 'Claude Code resolved it', lines: ['Check the stack, then push.', 'Its session is still open, to look over what it did.'], choices: [CLOSE, SHOW] }),
@@ -192,6 +195,6 @@ const SAYS: Record<Agent['state'], (branches: string, note?: string) => Result> 
 /** The same agent says the same thing, so what's on screen stays put. */
 const said = new WeakMap<Agent, Result>()
 function resultOf(agent: Agent): Result {
-  if (!said.has(agent)) said.set(agent, SAYS[agent.state](agent.branches.join(', '), agent.note))
+  if (!said.has(agent)) said.set(agent, SAYS[agent.state](agent.branches.join(', '), agent))
   return said.get(agent)!
 }

@@ -26,11 +26,11 @@ async function start(kept: Agents = {}, changes: Partial<AgentDeps> = {}) {
     ...changes
   })
   await settled()
-  if (!Object.keys(kept).length) follower.follow('ws', stack, { terminalId: 't1', branches: ['APP-51_3'] })
+  if (!Object.keys(kept).length) follower.follow('ws', stack, { terminalId: 't1', branches: ['APP-51_3'], workspaceId: 'ws' })
   const choose = (does: 'dismiss' | 'check-agent' | 'close-agent' | 'show-terminal') => follower.choose(follower.on(stack)!, { does } as Step)
   return { follower, log, now, choose, state: () => follower.on(stack)?.state, title: () => follower.resultOn(stack)?.title, stored: () => stored }
 }
-const saved = (state: Agents[string]['state']): Agents => ({ ws: { terminalId: 't1', branches: ['APP-51_3'], state, repo: stack.repo } })
+const saved = (state: Agents[string]['state']): Agents => ({ ws: { terminalId: 't1', branches: ['APP-51_3'], workspaceId: 'ws', state, repo: stack.repo } })
 
 test('its state is kept where a reopened panel finds it, and holds the buttons', async () => {
   const { follower, stored, title } = await start()
@@ -98,6 +98,16 @@ test('a panel opened again finds out what happened meanwhile', async () => {
     await follower.look(stack)
     assert.equal(state(), after, `${before}, then ${JSON.stringify(Object.keys(seen))}`)
   }
+})
+
+test('with its terminal closed halfway there is none to go to', async () => {
+  const { follower, now, choose } = await start()
+  now.isAlive = false
+  await follower.look(stack)
+  assert.deepEqual(follower.resultOn(stack)?.choices.map(({ does }) => does), ['check-agent'])
+  now.stack = restacked
+  await choose('check-agent')
+  assert.equal(follower.resultOn(stack)?.title, "Claude Code's terminal is closed")
 })
 
 test('put away at work it stays quiet until there is news; after that it is forgotten', async () => {

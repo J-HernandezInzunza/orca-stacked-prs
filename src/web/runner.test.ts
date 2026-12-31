@@ -142,7 +142,7 @@ test('a conflict can be handed to Claude Code, and then has nothing left to say 
   const conflict: RestackResult = { kind: 'conflict', detail: '', redo: { branches: [], steps: [], current: '' }, claude: 'available' }
   const { runner, log, now } = start({
     update: async () => conflict,
-    resolve: async ({ action }) => (log.push(`resolve ${action}`), { ...conflict, agent: { terminalId: 't1', branches: ['APP-51_3'] } })
+    resolve: async ({ action }) => (log.push(`resolve ${action}`), { ...conflict, agent: { terminalId: 't1', branches: ['APP-51_3'], workspaceId: 'ws' } })
   })
   await runner.start('ws', stack, { does: 'update' })
   const [resolve] = now().result!.choices

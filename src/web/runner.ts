@@ -2,7 +2,7 @@
 // its result waits where it was started. No DOM; every change goes out through `show`.
 import { parseStackBranch } from '../names'
 import type { Fix, RetargetResult, StackAuthors } from '../protocol'
-import type { FixResult, ProgressEvent, PushResult, RestackResult } from '../restack'
+import type { FixResult, HandedOver, ProgressEvent, PushResult, RestackResult } from '../restack'
 import type { Stack } from './loader'
 import { askBeforePush, fixResult, pushResult, restackResult, retargetResult, type RepairStep, type Result, type Step } from './result'
 
@@ -31,7 +31,7 @@ export type RunnerDeps = {
   /** Redoes it, and starts Claude Code on the conflict. */
   resolve(target: Target & { action: 'restack' | 'update' }): Promise<RestackResult>
   /** Claude Code was started. */
-  follow(workspace: string | null, stack: Stack, agent: { terminalId: string; branches: string[] }): void
+  follow(workspace: string | null, stack: Stack, agent: HandedOver): void
   /** The commits' authors to ask about before a push, or null when the stack is yours. */
   othersOn(stack: Stack): Promise<StackAuthors | null>
   /** Stops reading the workspace's stack; what it returns reads it again and resolves once git is in. */
