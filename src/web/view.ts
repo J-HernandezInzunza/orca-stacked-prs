@@ -36,6 +36,8 @@ export type Handlers = {
 
 /** How long the stand-ins take to show (panel.css): an answer before that has nothing to replace. */
 const UNSEEN = 150
+/** How long the result takes to slide away, as in panel.css. */
+const SLIDE_MS = 200
 const PUT_AWAY: Step = { does: 'dismiss' }
 /** How many rows stand in for a stack that hasn't been read. */
 const STAND_INS = 3
@@ -73,6 +75,9 @@ export function createView(handlers: Handlers) {
   let isWaiting = true
   let waitingSince = performance.now()
   let shownResult: Result | null = null
+  let swapping: ReturnType<typeof setTimeout> | undefined
+  /** The result had the focus, so its next words or Refresh get it. */
+  let hadFocus = false
 
   refresh.onclick = handlers.refresh
   home.onclick = handlers.showList
@@ -237,20 +242,24 @@ export function createView(handlers: Handlers) {
     }
   }
 
-  /** News takes the place of what's there: it slides to its own height, since its foot stays put, and fades in if it's other news. */
-  function followOn(last: { title: string; height: number }, title: string): void {
-    // Added to where it is, in case it's still on its way in.
-    result.animate([{ translate: `0 ${result.offsetHeight - last.height}px` }, { translate: '0 0' }], { duration: QUICK, easing: 'ease-out', composite: 'add' })
-    if (title === last.title) return
-    for (const part of Array.from(result.children)) part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: QUICK })
-  }
-
+  /** Other news slides in once the last has slid away, since it's rarely as tall. */
   function drawResult(next: Result | null): void {
     if (next === shownResult) return
-    // One that's leaving keeps its words while it slides away.
-    const hadFocus = result.contains(document.activeElement)
-    const last = shownResult && { title: shownResult.title, height: result.offsetHeight }
+    hadFocus ||= result.contains(document.activeElement)
+    const isOther = !!shownResult && !!next && (swapping !== undefined || shownResult.title !== next.title)
     shownResult = next
+    clearTimeout(swapping)
+    swapping = undefined
+    if (!isOther || isCalm()) return putResult(next)
+    result.inert = true
+    swapping = setTimeout(() => {
+      swapping = undefined
+      putResult(next)
+    }, SLIDE_MS)
+  }
+
+  function putResult(next: Result | null): void {
+    // One that's leaving keeps its words while it slides away.
     result.inert = next === null
     if (next) {
       setData(result, 'tone', next.tone)
@@ -265,8 +274,8 @@ export function createView(handlers: Handlers) {
         })
       )
       if (hadFocus) find<HTMLElement>('button', result).focus()
-      if (last && !isCalm()) followOn(last, next.title)
     } else if (hadFocus) refresh.focus()
+    hadFocus = false
     // Room to scroll the last branches out from under it.
     document.body.style.paddingBottom = next ? `${result.offsetHeight + 24}px` : ''
   }
