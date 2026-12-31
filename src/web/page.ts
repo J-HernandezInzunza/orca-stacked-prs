@@ -10,7 +10,6 @@ import { buttonsOf, type Button } from './buttons'
 import type { ClosingItem } from './closing-page'
 import type { ListItem } from './list-page'
 import { stackIn, type Loaded, type Problem, type Prs, type Stack } from './loader'
-import { nextStepOf } from './next-step'
 import { ownerOf, type Owner } from './owner'
 import { repairsOf, type Repair } from './repairs'
 import type { Result } from './result'
@@ -60,8 +59,6 @@ export type Page = {
   isBusy: boolean
   /** It's all done, so Refresh has nothing left to check. */
   isSettled?: boolean
-  /** What to do with the stack next. */
-  next?: Slot<string>
   /** The branches, top of the stack first; or why there are none. */
   body: Row[] | typeof WAITING | Notice
   /** The list of every stack; null on a stack's page. */
@@ -101,7 +98,7 @@ export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE, c
     // One opened from the list is known by name before it's read.
     const title = stackIn(loaded.workspace)?.key ?? (problem ? 'Stacked PRs' : WAITING)
     const body = problem ? { title: "Couldn't read the stack", text: problem.message ?? '', canRetry: true } : WAITING
-    return { ...page, title, subtitle: problem ? null : WAITING, body, next: problem ? null : WAITING, buttons: problem ? null : WAITING }
+    return { ...page, title, subtitle: problem ? null : WAITING, body, buttons: problem ? null : WAITING }
   }
   if (view.kind !== 'stack') {
     const text = view.kind === 'gone' ? 'No local repo has its branches any more.' : ''
@@ -114,7 +111,6 @@ export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE, c
     ticketUrl: view.ticketUrl ?? null,
     subtitle: others.length ? `${view.repo} · also in ${others.join(', ')}` : view.repo,
     body: rowsOf(view, loaded, now, { ...resolving(helping.agent), ...activity.progress }),
-    next: nextStepOf({ stack: view, owner: ownership(view, claims), prs: loaded.prs, agent: helping.agent }).text,
     owner: ownerOf(view, claims),
     repairs: repairsOf(view, loaded.prs, activity, helping.agent),
     buttons: buttonsOf({ stack: view, owner: ownership(view, claims), prs: loaded.prs, running: activity.running, agent: helping.agent, isFetching: loaded.waitingFor.includes('origin') })

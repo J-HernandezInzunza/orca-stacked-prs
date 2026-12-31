@@ -15,7 +15,7 @@ export type Button = {
   isRunning: boolean
   /** Why it can't be pressed, or null when it can. */
   blocked: string | null
-  /** Blocked, but there's a way around it, so pressing it says what that is. */
+  /** Blocked, but pressing it says why, and offers a way on. */
   canAsk?: boolean
   /** The one to press next. */
   isNext?: boolean
@@ -53,7 +53,7 @@ export function buttonsOf(now: Now): Button[] {
   }
   const busy = running ? `${NAMES[running]} is running.` : whyWait(now.agent ?? null)
   const reasons = { update: whyNoUpdate(now), restack: whyNoRestack(now), push: whyNoPush(now) }
-  const next = nextStepOf(now).action
+  const next = nextStepOf(now)
   const buttons: Button[] = (['update', 'restack', 'push'] as const).map((action) => ({
     action,
     text: running === action ? DOING[action] : idle[action],
@@ -62,8 +62,8 @@ export function buttonsOf(now: Now): Button[] {
     isNext: !busy && next === action
   }))
   buttons[0].widest = roomFor(base)
-  // The worker would refuse it too, but can be told to push anyway.
-  buttons[2].canAsk = !busy && !!reasons.push && reasons.push === whyStale(stack)
+  // When Update or Restack is all it takes, pressing it says so and offers that.
+  buttons[2].canAsk = !busy && !toSettle(stack, now.prs) && (offParent(stack).length > 0 || (toPush > 0 && !!behindBase(stack)))
   // Update has nothing left to do by then. The page it opens reads every repo's PRs before anything runs.
   if (closable(stack.entries, now.prs)) buttons[0] = { ...buttons[0], action: 'close-out', text: 'Close out…', isRunning: false, blocked: busy ?? WHOSE[now.owner], isNext: !busy && next === 'close-out' }
   return buttons
@@ -90,7 +90,7 @@ function whyNoPush({ stack, prs }: Now): string | null {
   const unsettled = toSettle(stack, prs)
   if (unsettled) return unsettled
   const [off] = offParent(stack)
-  if (off) return `${off.branch} isn't on ${off.parent}. Restack first.`
+  if (off) return `${off.branch} isn't on ${off.parent}. ${behindBase(stack) ? 'Update first, which restacks too.' : 'Restack first.'}`
   if (!pushable(stack).length) return 'Origin has every branch as it is here.'
   return whyStale(stack)
 }

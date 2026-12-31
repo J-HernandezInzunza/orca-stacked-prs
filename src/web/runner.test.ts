@@ -5,7 +5,9 @@ import type { Stack } from './loader'
 import type { Step } from './result'
 import { createRunner, pace, type RunnerDeps } from './runner'
 
-const stack = (showcase('APP-51').requests as unknown as { 'stack.get'(input: null): Stack })['stack.get'](null)
+const made = (showcase('APP-51').requests as unknown as { 'stack.get'(input: null): Stack })['stack.get'](null)
+/** Every branch on the one below, so a push isn't refused before the worker hears of it. */
+const stack = { ...made, entries: made.entries.map((entry) => ({ ...entry, behind: 0 })) }
 const clean: PushResult = { pushed: ['APP-51_3'], failed: [] }
 const stacked: RestackResult = { kind: 'done', moved: ['APP-51_3'] }
 const settled = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -166,4 +168,15 @@ test('after a Restack on a base that moved on, Update is what is offered', async
   const { runner, now } = start()
   await runner.start('ws', { ...stack, entries: stack.entries.map((entry, i) => ({ ...entry, behind: i === 1 ? 0 : 1 })) }, { does: 'restack' })
   assert.deepEqual(now().result?.choices.map(({ does }) => does), ['update'])
+})
+
+test("Push on a branch that's off its parent offers what puts it back", async () => {
+  const offers = async (...behind: number[]) => {
+    const { runner, log, now } = start()
+    await runner.start('ws', { ...stack, entries: stack.entries.map((entry, i) => ({ ...entry, behind: behind[i] })) }, { does: 'push' })
+    assert.equal(log.length, 0)
+    return now().result?.choices.map(({ does }) => does)
+  }
+  assert.deepEqual(await offers(0, 0, 1), ['restack'])
+  assert.deepEqual(await offers(1, 0, 1), ['update'], 'which restacks too')
 })

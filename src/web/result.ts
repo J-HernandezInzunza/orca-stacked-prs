@@ -69,7 +69,12 @@ function conflict(action: 'restack' | 'update', { agent, agentError, claude }: E
 
 export function pushResult({ pushed, failed, staleBase, held, notOnParent, mergedInto }: PushResult): Result | null {
   const warn = (title: string, lines: string[], choices: Choice[] = []): Result => ({ tone: 'warning', title: `${title}: nothing pushed`, lines, choices })
-  if (notOnParent) return warn('Not restacked', [`${notOnParent.join(', ')} isn't on its parent yet.`], [{ does: 'restack', label: 'Restack' }])
+  if (notOnParent) {
+    const line = `${notOnParent.join(', ')} isn't on its parent yet.`
+    if (!staleBase) return warn('Not restacked', [line], [{ does: 'restack', label: 'Restack' }])
+    const { defaultBranch: base, branch } = staleBase
+    return warn('Not restacked', [line, `${branch} is behind ${base} too. Update takes care of both.`], [{ does: 'update', label: `Update from ${base}` }])
+  }
   if (mergedInto) return warn('Merged into a parent', [`${mergedInto.map((m) => `${m.branch} was merged into ${m.into}`).join('; ')}. Keep the merge or undo it first.`])
   if (held) {
     const takes = held.filter((h) => h.canTake).map((h): Choice => ({ does: 'take-origin', branch: h.branch, label: `Take origin's ${h.branch}` }))

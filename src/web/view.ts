@@ -57,7 +57,6 @@ export function createView(handlers: Handlers, updateRoom: string) {
   const reason = find<HTMLElement>('#reason')
   const stack = find<HTMLOListElement>('#stack')
   const notice = find<HTMLElement>('#notice')
-  const nextStep = find<HTMLElement>('#next')
   const owner = find<HTMLElement>('#owner')
   const repairList = find<HTMLElement>('#repairs')
   const repairs = createRows(repairList, { leaving: find('#repairs-leaving'), make: () => copyOf('#repair'), focus: (row) => (row?.querySelector('button') ?? refresh).focus() })
@@ -147,9 +146,6 @@ export function createView(handlers: Handlers, updateRoom: string) {
     if (page.items) list.draw(page.items)
     if (page.closing) closing.draw(page.closing)
     if (page.accounts) accounts.draw(page.accounts)
-    nextStep.hidden = !page.next
-    if (page.next) fill(nextStep, page.next)
-    if (typeof page.next === 'string') nextStep.title = page.next
     drawOwner(page.owner)
     drawRepairs(page.repairs ?? [])
     if (page.place === 'stack') drawRows(isNotice ? [] : (page.body as Row[] | typeof WAITING), page.title !== shown || isWaiting)
@@ -295,7 +291,7 @@ export function createView(handlers: Handlers, updateRoom: string) {
     find<HTMLButtonElement>('button', notice).hidden = !canRetry
   }
 
-  /** Another stack takes over the rows by position. The base's is laid out its own way, so it's never one of them. */
+  /** Another stack takes over the rows by position. The base's stays the base's, so it's never one of them. */
   function takeOver(before: HTMLElement[], key: string, i: number): HTMLElement | undefined {
     const row = before[i]
     if (!row || row.classList.contains('is-base') !== key.startsWith('default:')) return

@@ -4,7 +4,7 @@ import { parseStackBranch } from '../names'
 import type { Fix, RetargetResult, StackAuthors } from '../protocol'
 import type { FixResult, HandedOver, ProgressEvent, PushResult, RestackResult } from '../restack'
 import type { Stack } from './loader'
-import { behindBase } from './next-step'
+import { behindBase, offParent } from './next-step'
 import { askBeforePush, fixResult, pushResult, restackResult, retargetResult, type RepairStep, type Result, type Step } from './result'
 
 export type Action = 'restack' | 'push' | 'update' | 'take-origin' | 'repair'
@@ -74,10 +74,11 @@ export function createRunner(deps: RunnerDeps) {
       case 'update':
         return run(workspace, stack, 'update', async () => restackResult('update', await deps.update(target), base))
       case 'push': {
-        const staleBase = behindBase(stack)
-        if (!staleBase) return push({ anyway: false })
+        const staleBase = behindBase(stack) ?? undefined
+        const off = offParent(stack).map((entry) => entry.branch)
+        if (!staleBase && !off.length) return push({ anyway: false })
         // It's known to be refused, so there's no need to try.
-        change(workspace, { key: stack.key, result: pushResult({ pushed: [], failed: [], staleBase }) })
+        change(workspace, { key: stack.key, result: pushResult({ pushed: [], failed: [], staleBase, ...(off.length && { notOnParent: off }) }) })
         break
       }
       case 'push-anyway':

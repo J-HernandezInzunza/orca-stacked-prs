@@ -1,4 +1,4 @@
-// What to do with a stack next, in one line that's always there: the button it names stands out. No DOM.
+// Which of a stack's buttons comes next, so that one can stand out, and what stands in a push's way. No DOM.
 import { closable } from '../closeout-view'
 import type { Ownership } from '../stack-list'
 import type { StaleBase } from '../restack'
@@ -6,7 +6,7 @@ import { parentLost } from '../tree'
 import { whyWait, type Agent } from './agent'
 import type { Prs, Stack } from './loader'
 
-export type NextStep = { text: string; action: 'update' | 'restack' | 'push' | 'close-out' | null }
+export type NextStep = 'update' | 'restack' | 'push' | 'close-out' | null
 type Entry = Stack['entries'][number]
 
 export const pushable = ({ entries }: Stack) => entries.filter((e) => e.needsPush && !e.inDefault && !e.mergedInto)
@@ -34,20 +34,13 @@ export function toSettle({ entries }: Stack, prs: Prs | null): string | null {
 type Now = { stack: Stack; owner: Ownership; prs: Prs | null; agent?: Agent | null }
 
 export function nextStepOf({ stack, owner, prs, agent = null }: Now): NextStep {
-  const busy = whyWait(agent)
-  if (busy) return { text: busy, action: null }
-  if (closable(stack.entries, prs)) return { text: 'Every branch is done with.', action: owner === 'mine' ? 'close-out' : null }
-  const unsettled = toSettle(stack, prs)
-  if (unsettled) return { text: unsettled, action: null }
-
-  const stale = behindBase(stack)
-  const [off] = offParent(stack)
-  const waiting = pushable(stack).length
-  if (stale && off) return { text: `Update next. It also puts ${off.branch} back on ${off.parent}.`, action: 'update' }
-  if (stale && waiting) return { text: `Update next. ${stale.branch} is ${commits(stale.behind)} behind ${stale.defaultBranch}.`, action: 'update' }
-  if (off) return { text: `Restack next. ${off.branch} isn't on ${off.parent}.`, action: 'restack' }
-  if (waiting) return { text: `Push next. ${waiting === 1 ? '1 branch has' : `${waiting} branches have`} changes that origin doesn't.`, action: 'push' }
-  // Nothing waits for it, and a busy base moves all day.
-  if (stale) return { text: `Origin is up to date. ${stale.defaultBranch} has ${commits(stale.behind)} more, for when you want ${stale.behind === 1 ? 'it' : 'them'}.`, action: null }
-  return { text: 'Origin is up to date.', action: null }
+  if (whyWait(agent)) return null
+  if (closable(stack.entries, prs)) return owner === 'mine' ? 'close-out' : null
+  if (toSettle(stack, prs)) return null
+  const isOff = offParent(stack).length > 0
+  const isWaiting = pushable(stack).length > 0
+  // Update restacks too. With nothing to push it's no hurry: a busy base moves all day.
+  if (behindBase(stack)) return isOff || isWaiting ? 'update' : null
+  if (isOff) return 'restack'
+  return isWaiting ? 'push' : null
 }

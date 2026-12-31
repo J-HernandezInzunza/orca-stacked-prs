@@ -18,7 +18,7 @@ const SLOW = 'wait=1200,2500,2500'
  * aside slides on purpose, so that's kept apart, by branch: its steps, and what's in the card is measured from the card.
  */
 function watch() {
-  const PARTS = '#next, #title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, #accounts h2, #accounts input, #accounts label, #accounts button, #owner, #owner h2, #owner button, #repairs button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
+  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, #accounts h2, #accounts input, #accounts label, #accounts button, #owner, #owner h2, #owner button, #repairs button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
   const places = new WeakMap()
   const watched = { shift: 0, shifted: [], moved: {}, slides: {}, resized: {}, biggestStep: 0, animations: 0 }
   const heights = new WeakMap()
@@ -119,6 +119,14 @@ const BUTTONS_FIT = `[...document.querySelectorAll('#actions button')].every((bu
   const { top, height } = button.getBoundingClientRect()
   return words.scrollWidth <= words.clientWidth + 1 && words.scrollHeight <= words.clientHeight + 1 && height >= 34 && (!icon || Math.abs(icon.top + icon.height / 2 - top - height / 2) < 0.6)
 })`
+/** Runs in the page: on every card, the dot, the name, the state and what's beside it start at the same places, and are as far down. */
+const IN_LINE = `(() => {
+  const places = [...document.querySelectorAll('#stack > .row:not(.is-off) .card')].map((card) => {
+    const from = card.getBoundingClientRect()
+    return ['.dot', '.name', '.state', '.detail'].map((part) => { const { left, top } = card.querySelector(part).getBoundingClientRect(); return [left - from.left, top - from.top].map(Math.round) }).join(' ')
+  })
+  return places.length > 1 && new Set(places).size === 1
+})()`
 /** Runs in the page: where each button is. */
 const ROWS_OF_BUTTONS = `[...document.querySelectorAll('#actions button')].map((button) => { const { left, top, width } = button.getBoundingClientRect(); return [left, top, width].map(Math.round).join(' ') }).join(', ')`
 const MISFITS = `[...document.querySelectorAll('.links .pill, .repos .pill')].filter((text) => text.scrollWidth > text.clientWidth + 1).map((text) => text.textContent + ' ' + text.scrollWidth + '>' + text.clientWidth).join(', ')`
@@ -256,6 +264,7 @@ const CASES = {
     await p.expect(`document.querySelector('.is-off') === null && document.querySelector('.row').dataset.link === 'joined'`, 'the link to be back')
     await p.expect(FITS, 'the buttons and the result to fit')
     await p.expect(BUTTONS_FIT, 'the icons to be in line')
+    await p.expect(IN_LINE, 'the base to be in line with the branches')
     await p.press('push')
     await p.settle()
     await p.expect(`document.querySelector('#result').inert && document.querySelector('.state').textContent === 'in sync'`, 'a push that says no more')
@@ -269,7 +278,7 @@ const CASES = {
     await p.press('restack')
     await p.settle()
     await p.expect(`document.querySelector('#result .choices').textContent === 'Update from develop'`, 'Update to be what follows a Restack')
-    await p.expect(`${push}.ariaDisabled === 'true' && document.querySelector('#next').textContent === 'Update next. APP-51_1 is 1 commit behind develop.'`, 'Push to wait, and the page to say why')
+    await p.expect(`${push}.ariaDisabled === 'true' && ${push}.title === 'APP-51_1 is 1 commit behind develop. Update first.'`, 'Push to wait, and to say why')
     await isNext('update')
     await p.press('push')
     await sleep(600)
@@ -285,6 +294,7 @@ const CASES = {
     await p.open(`${STACK}&twists=long-base&${SLOW}`, { isReopened: true })
     await p.settle()
     await p.expect(BUTTONS_FIT, 'the buttons to show their words, with the icons in line')
+    await p.expect(IN_LINE, 'the base to be in line with the branches')
     await p.expect(`document.querySelector('[data-action="update"]').getBoundingClientRect().bottom < document.querySelector('[data-action="restack"]').getBoundingClientRect().top || innerWidth >= 900`, 'Update to have the row to itself')
     await p.restart()
     await p.press('update')

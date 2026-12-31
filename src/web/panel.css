@@ -107,8 +107,6 @@ h1 a { text-decoration: underline; text-decoration-color: var(--line); text-unde
   --link: light-dark(#a9b0c4, #757d96);
 }
 main { margin-top: 6px; }
-/* Always there, so it's a change of words when there's something else to do. */
-#next { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; height: 36px; margin-bottom: 8px; overflow: hidden; color: var(--neutral); font-size: 12px; line-height: 18px; }
 /* Rows on their way out, over the place they had. */
 .leaving { position: relative; }
 .leaving .row { position: absolute; left: 0; right: 0; }
@@ -121,13 +119,10 @@ main { margin-top: 6px; }
    moves only the card itself. */
 .card { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 104px; width: calc(100% - var(--aside)); border: 1px solid var(--line); border-radius: 9px; background: var(--page); transition: translate 260ms cubic-bezier(0.3, 0, 0.2, 1), border-color 260ms, background 260ms; }
 .is-off .card { translate: var(--aside) 0; border-color: color-mix(in srgb, var(--off) 55%, var(--line)); background: color-mix(in srgb, var(--off) 8%, var(--page)); }
-.is-base .card { border-style: dashed; }
+/* What the stack stands on: laid out like a branch, but a filled slab instead of a card, with nothing to open. */
+.is-base .card { border-color: transparent; background: color-mix(in srgb, var(--orca-foreground, CanvasText) 8%, var(--page)); }
 .is-base .links { display: none; }
-.is-base .open { grid-template: var(--row-line) / auto minmax(0, 1fr); gap: 10px; padding-block: 11px; }
-.is-base .about { display: block; }
-.is-base .state { display: none; }
 .dot { position: absolute; top: 10px; left: calc(var(--dot-at) - var(--dot) - 1px); width: calc(2 * var(--dot)); height: calc(2 * var(--dot)); border-radius: 50%; outline: 2px solid transparent; outline-offset: 2px; background: var(--place); transition: background 260ms, outline-color 200ms; }
-.is-base .dot { top: 16px; }
 /* The branch you're on has a ring, whether or not it's on the stack. When you switch, the ring and the words fade out there
    and then in here. Every row keeps room for them, so nothing makes way. */
 .is-current .dot { outline-color: var(--accent); transition-delay: 0s, 140ms; }
@@ -164,7 +159,7 @@ main { margin-top: 6px; }
 .pill[data-tone="danger"] { --tone: var(--danger); }
 .pr[data-tone="neutral"][href] { --tone: var(--orca-foreground, CanvasText); }
 .pill[href]:hover { background: color-mix(in srgb, var(--tone) 12%, transparent); }
-.pill:is(a):not([href]), .state[data-tone="neutral"] { border-color: transparent; padding-inline: 0; }
+.pill:is(a):not([href]), .row:not(.is-base) .state[data-tone="neutral"] { border-color: transparent; padding-inline: 0; }
 .pill:empty:not(.is-pending) { visibility: hidden; }
 
 .more { grid-column: 1 / -1; }
@@ -269,7 +264,6 @@ pre { margin-top: 4px; padding: 8px 10px; overflow-x: auto; border: 1px solid va
 
 @media (min-width: 500px) {
   #actions > button { flex-basis: max-content; }
-  #next { height: 18px; -webkit-line-clamp: 1; }
   .branch { display: grid; grid-template-columns: minmax(150px, auto) minmax(0, 1fr); gap: 8px; }
   .title { display: block; height: var(--row-line); overflow: hidden; color: var(--neutral); line-height: var(--row-line); text-overflow: ellipsis; white-space: nowrap; }
 }
@@ -287,6 +281,7 @@ pre { margin-top: 4px; padding: 8px 10px; overflow-x: auto; border: 1px solid va
   .here { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
   .card { grid-template-columns: minmax(0, 1fr); }
   .open { padding-bottom: 2px; }
+  .is-base .open { padding-bottom: 6px; }
   .links .pill { padding: 0 2px; }
   .repos button { grid-template-columns: minmax(0, 1fr) 72px; }
   /* The repo's own page has the rest. */
