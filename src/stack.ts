@@ -280,7 +280,10 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
 
   // An older commit of the parent when that moved ahead, and this branch's own copy of it when that was rewritten.
   const placeOn = async (parentRef: string, ref: string, behind: number | null) => {
-    const place = behind === 0 ? parentRef : ((await forkPoint(git, repo, ref, parentRef, defaultRef)) ?? (await run('merge-base', parentRef, ref)).stdout)
+    const latest = behind === 0 && commits.get(parentRef)
+    if (latest) return latest.split(' ')[0]
+    const fork = behind === 0 ? parentRef : parentRef === defaultRef ? null : await forkPoint(git, repo, ref, parentRef, defaultRef)
+    const place = fork ?? (await run('merge-base', parentRef, ref)).stdout
     return place ? (await run('rev-parse', '--short=7', place)).stdout || undefined : undefined
   }
 
@@ -295,6 +298,8 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
 
   const positions = [...new Set([...local, ...onOrigin])].sort((a, b) => a - b)
   const entries: StackEntry[] = []
+  // Read beside the rest, since nothing else waits for them.
+  const places: Promise<string | undefined>[] = []
   for (const position of positions) {
     const branch = branchName(position)
     let parent: string | null = null
@@ -388,6 +393,7 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
       mergedInto = parent
     }
 
+    places.push(parentRef ? placeOn(parentRef, refFor(position), behind) : Promise.resolve(undefined))
     entries.push({
       branch,
       position,
@@ -399,7 +405,6 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
       ahead,
       behind,
       commit: commits.get(refFor(position)),
-      sitsOn: parentRef ? await placeOn(parentRef, refFor(position), behind) : undefined,
       worktree: worktrees.get(branch) ?? null,
       needsPush,
       originOnly,
@@ -408,6 +413,8 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
       merged: inDefaultAs === 'patch' || (inDefaultAs === 'ancestor' && (await mergedIn(refFor(position), builtOnRef ?? parentRef)))
     })
   }
+
+  for (const [i, sitsOn] of (await Promise.all(places)).entries()) entries[i].sitsOn = sitsOn
 
   return { kind: 'stack', key, current, defaultBranch, fetchedAt: await lastFetch(run, repo), entries }
 }
