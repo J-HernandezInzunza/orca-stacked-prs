@@ -5,9 +5,9 @@ import type { DeleteCopy } from '../protocol'
 import type { ProgressEvent } from '../restack'
 import { showcase } from './showcase'
 
-type Request = 'pr.retarget' | 'bitbucket.status' | 'bitbucket.connect' | 'bitbucket.disconnect' | 'closeout.check' | 'closeout.complete' | 'closeout.release' | 'closeout.delete' | 'git.mark' | 'stacks.list' | 'stacks.status' | 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
+type Request = 'agent.resolve' | 'agent.alive' | 'agent.focus' | 'agent.close' | 'repo.clean' | 'pr.retarget' | 'bitbucket.status' | 'bitbucket.connect' | 'bitbucket.disconnect' | 'closeout.check' | 'closeout.complete' | 'closeout.release' | 'closeout.delete' | 'git.mark' | 'stacks.list' | 'stacks.status' | 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
 /** What happened to the stack since: it's done to the answers, so git and the PRs agree. */
-type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'theirs' | 'wrong-target' | 'merged-into' | 'on-the-lowest' | 'APP-57-merged' | 'one-declined' | 'one-kept'
+type Twist = 'conflict' | 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'theirs' | 'wrong-target' | 'merged-into' | 'on-the-lowest' | 'APP-57-merged' | 'one-declined' | 'one-kept'
 
 /** Orca's own neutral colors. */
 const THEMES = {
@@ -22,12 +22,16 @@ const stage = {
   /** The focused workspace's stack; null when it isn't on one. */
   stack: address.get('stack') === 'none' ? null : (address.get('stack') ?? 'APP-51'),
   /** How long each answer takes, in ms. */
-  wait: { 'pr.retarget': 500, 'bitbucket.status': 500, 'bitbucket.connect': 700, 'bitbucket.disconnect': 200, 'closeout.check': 900, 'closeout.complete': 200, 'closeout.release': 400, 'closeout.delete': 300, 'git.mark': 10, 'stacks.list': git, 'stacks.status': prs, 'stack.get': git, 'prs.get': prs, 'stack.fetch': origin, 'stack.restack': 700, 'stack.update': 900, 'stack.push': 700, 'stack.fix': 500 } as Record<Request, number>,
+  wait: { 'agent.resolve': 900, 'agent.alive': 40, 'agent.focus': 20, 'agent.close': 150, 'repo.clean': 30, 'pr.retarget': 500, 'bitbucket.status': 500, 'bitbucket.connect': 700, 'bitbucket.disconnect': 200, 'closeout.check': 900, 'closeout.complete': 200, 'closeout.release': 400, 'closeout.delete': 300, 'git.mark': 10, 'stacks.list': git, 'stacks.status': prs, 'stack.get': git, 'prs.get': prs, 'stack.fetch': origin, 'stack.restack': 700, 'stack.update': 900, 'stack.push': 700, 'stack.fix': 500 } as Record<Request, number>,
   /** The requests that fail, with what they say. */
   fail: Object.fromEntries((address.get('fail') ?? '').split(',').map((name) => [name, 'no network'])) as Partial<Record<Request, string>>,
   twists: new Set((address.get('twists') ?? '').split(',').filter(Boolean) as Twist[]),
   /** What the next action answers, instead of that it went well. */
   answer: null as unknown,
+  /** Claude Code's terminal, once a conflict was handed to it: what Orca says of it, or `closed`. */
+  claude: null as null | 'working' | 'waiting' | 'done' | 'closed',
+  /** The terminals the page went to. */
+  visited: [] as string[],
   /** Links the page asked Orca to open. */
   opened: [] as string[],
 
@@ -35,6 +39,11 @@ const stage = {
     stage.stack = stack
     workspace = `workspace of ${stack}`
     tell('workspace.changed', focused())
+  },
+  /** Claude Code gets somewhere: Orca says so, unless its terminal was just closed. */
+  setClaude(state: 'working' | 'waiting' | 'done' | 'closed'): void {
+    stage.claude = state
+    if (state !== 'closed') tell('agent.status.changed', { terminalId: 'claude-1', state })
   },
   setTheme(theme: 'light' | 'dark'): void {
     const root = document.documentElement
@@ -64,6 +73,7 @@ const orca = {
       const problem = stage.fail[name]
       if (name.startsWith('closeout.') && !problem) return closeOut(name, input as DeleteCopy)
       if (name.startsWith('bitbucket.') && !problem) return account(name)
+      if ((name.startsWith('agent.') || name === 'repo.clean') && !problem) return claude(name, input as { terminalId: string })
       if (name in ACTIONS && !problem) return act(name as keyof typeof ACTIONS)
       // Setting `stage.stack` alone is a branch switched in the same workspace, which Orca says nothing about.
       const answer = name === 'git.mark' ? [stage.stack, ...stage.twists].join() : (showcase(stage.stack, { bitbucket: !stage.twists.has('signed-out') }).requests![name] as unknown)
@@ -85,6 +95,18 @@ const orca = {
   }
 }
 
+/** Claude Code in a terminal: it's started, asked after, shown and closed. */
+async function claude(name: Request, { terminalId }: { terminalId: string }): Promise<unknown> {
+  if (name === 'agent.resolve') tell('stack.progress', { branch: 'APP-51_3', phase: 'rebasing' })
+  await new Promise((resolve) => setTimeout(resolve, stage.wait[name]))
+  if (name === 'repo.clean') return { clean: true }
+  if (name === 'agent.alive') return { alive: stage.claude !== 'closed', state: stage.claude ?? undefined }
+  if (name === 'agent.focus') return { focused: !!stage.visited.push(terminalId) }
+  stage.claude = name === 'agent.close' ? 'closed' : 'working'
+  if (name === 'agent.close') return { closed: true }
+  return { ...CONFLICT, claude: undefined, agent: { terminalId: 'claude-1', branches: ['APP-51_3'] } }
+}
+
 /** Bitbucket's account: connecting and disconnecting take effect, unless `stage.answer` says otherwise. */
 async function account(name: Request): Promise<unknown> {
   await new Promise((resolve) => setTimeout(resolve, stage.wait[name]))
@@ -96,6 +118,9 @@ async function account(name: Request): Promise<unknown> {
   if (name !== 'bitbucket.status') return { ok: true }
   return stage.twists.has('signed-out') ? { state: 'signed-out' } : { state: 'connected', email: 'sam@example.com' }
 }
+
+/** `twists=conflict`: what Restack runs into, until it's resolved. */
+const CONFLICT = { kind: 'conflict', detail: '', redo: { branches: ['APP-51_3'], steps: [], current: 'APP-51_3' }, claude: 'available' }
 
 /** What each action does to the stack when it goes well, and the steps it reports on its way. */
 const ACTIONS = {
@@ -115,6 +140,7 @@ async function act(name: keyof typeof ACTIONS): Promise<unknown> {
   if (phases[0]) step(phases[0])
   await half
   if (answer) return answer
+  if (name === 'stack.restack' && stage.twists.delete('conflict')) return CONFLICT
   if (name === 'pr.retarget') stage.twists.delete('wrong-target')
   if (name === 'stack.fix') stage.twists.delete('merged-into')
   if (phases[1]) step(phases[1])

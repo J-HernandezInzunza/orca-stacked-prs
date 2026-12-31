@@ -8,8 +8,12 @@ import type { Tone } from './page'
 export type Step =
   | { does: 'restack' | 'update' | 'push' | 'push-anyway' | 'push-overwrite' | 'dismiss' }
   | { does: 'take-origin'; branch: string }
-  | { does: 'show-terminal'; terminalId: string }
+  /** Hands the conflict that Restack or Update hit to Claude Code. */
+  | { does: 'resolve'; action: 'restack' | 'update' }
+  | AgentStep
   | RepairStep
+/** About Claude Code, once it's at work (agent.ts). */
+export type AgentStep = { does: 'show-terminal' | 'check-agent' | 'close-agent' }
 /** Puts one branch's PR right (repairs.ts). */
 export type RepairStep = { does: 'retarget' | 'keep-merge' | 'undo-merge' | 'fold-merge'; branch: string }
 /** Something the person can do on the close-out page. `delete-anyway` names the branch by its repo too (`optKey`). */
@@ -25,12 +29,14 @@ export type Result = {
   choices: Choice[]
   /** It only said nothing had to be done, so it goes away by itself. */
   isBrief?: boolean
+  /** Claude Code took over, so agent.ts says the rest instead. */
+  agent?: { terminalId: string; branches: string[] }
 }
 
 export function restackResult(action: 'restack' | 'update', result: RestackResult, base: string): Result {
   const isUpdate = action === 'update'
   if (result.kind === 'refused') return { tone: 'warning', title: isUpdate ? "Can't update" : "Can't restack", lines: [result.detail], choices: [] }
-  if (result.kind === 'conflict') return conflict(result)
+  if (result.kind === 'conflict') return conflict(action, result)
   const dropped = result.dropped?.length ? [`Dropped, already in ${base}: ${result.dropped.join(', ')}.`] : []
   if (!result.moved.length) {
     const title = isUpdate ? `Already on the latest ${base}` : 'Already stacked'
@@ -45,15 +51,14 @@ export function restackResult(action: 'restack' | 'update', result: RestackResul
   }
 }
 
-function conflict({ agent, agentError, claude }: Extract<RestackResult, { kind: 'conflict' }>): Result {
-  if (agent) {
-    const choices: Choice[] = [{ does: 'show-terminal', terminalId: agent.terminalId, label: 'Show Claude Code' }]
-    return { tone: 'accent', title: 'Claude Code is resolving a conflict', lines: [`It's on ${agent.branches.join(', ')}. Refresh when it's done.`], choices }
-  }
+function conflict(action: 'restack' | 'update', { agent, agentError, claude }: Extract<RestackResult, { kind: 'conflict' }>): Result {
+  const title = 'Two branches change the same lines'
+  if (agent) return { tone: 'accent', title, lines: [], choices: [], agent }
   const lines = ['The rebase was undone, so nothing changed.']
   if (agentError) lines.push(`Couldn't start Claude Code: ${agentError}`)
   if (claude === 'missing') lines.push('With Claude Code installed, it can resolve conflicts like this one.')
-  return { tone: 'danger', title: 'Two branches change the same lines', lines, choices: [] }
+  const choices: Choice[] = claude === 'available' ? [{ does: 'resolve', action, label: 'Resolve with Claude Code' }] : []
+  return { tone: 'danger', title, lines, choices }
 }
 
 export function pushResult({ pushed, failed, staleBase, held, notOnParent, mergedInto }: PushResult): Result | null {

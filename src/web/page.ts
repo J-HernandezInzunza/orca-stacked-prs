@@ -4,6 +4,7 @@ import { KNOWN_HOSTS, type PrInfo } from '../pr-host'
 import type { StackView } from '../protocol'
 import { ownership, type Claims } from '../stack-list'
 import { buildRows, parentLost, type Badge, type StackRowView } from '../tree'
+import { resolving, type Agent } from './agent'
 import type { AccountsPart } from './accounts-page'
 import { buttonsOf, type Button } from './buttons'
 import type { ClosingItem } from './closing-page'
@@ -81,12 +82,16 @@ const SLOW_MS = 8_000
 /** A check that's over sooner than this isn't worth changing the words for. */
 export const NOTICED_MS = 500
 
-export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE, claims: Claims = {}): Page {
+/** Claude Code on the stack's conflict, and what it has to say. */
+export type Helping = { agent: Agent | null; result: Result | null }
+
+export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE, claims: Claims = {}, helping: Helping = { agent: null, result: null }): Page {
   const { view } = loaded
   const status = statusOf(loaded, now)
   const isBusy = loaded.since !== null
   // What an action left to say is about its own stack, and so are the choices it offers.
-  const result = view?.kind === 'stack' && view.key === activity.key ? activity.result : null
+  const own = view?.kind === 'stack' && view.key === activity.key ? activity.result : null
+  const result = own ?? helping.result
   const page = { place: 'stack' as const, ticketUrl: null, items: null, status, isBusy, result }
   if (!view) {
     const problem = loaded.problems.git
@@ -105,14 +110,14 @@ export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE, c
     title: view.key,
     ticketUrl: view.ticketUrl ?? null,
     subtitle: others.length ? `${view.repo} · also in ${others.join(', ')}` : view.repo,
-    body: rowsOf(view, loaded, now, activity),
+    body: rowsOf(view, loaded, now, { ...resolving(helping.agent), ...activity.progress }),
     owner: ownerOf(view, claims),
-    repairs: repairsOf(view, loaded.prs, activity),
-    buttons: buttonsOf({ stack: view, owner: ownership(view, claims), prs: loaded.prs, running: activity.running, isFetching: loaded.waitingFor.includes('origin') })
+    repairs: repairsOf(view, loaded.prs, activity, helping.agent),
+    buttons: buttonsOf({ stack: view, owner: ownership(view, claims), prs: loaded.prs, running: activity.running, agent: helping.agent, isFetching: loaded.waitingFor.includes('origin') })
   }
 }
 
-function rowsOf(stack: Stack, loaded: Loaded, now: number, { progress }: Activity): Row[] {
+function rowsOf(stack: Stack, loaded: Loaded, now: number, progress: Activity['progress']): Row[] {
   const { prs, problems } = loaded
   const isWaiting = prs === null && !problems.prs
   // tree.ts takes null as "on their way" and holds back "in sync"; once they can't be read, git's word is all there is.

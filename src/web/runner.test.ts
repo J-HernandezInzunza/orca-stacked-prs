@@ -20,7 +20,8 @@ function start(changes: Partial<RunnerDeps> = {}) {
     push: async ({ anyway, overwrite }) => (log.push(`push${anyway ? ' anyway' : ''}${overwrite ? ' overwrite' : ''}`), clean),
     fix: async ({ branch, fix }) => (log.push(`${fix} ${branch}`), { ok: true, detail: '' }),
     retarget: async ({ branch }) => (log.push(`retarget ${branch}`), { ok: true, id: 1, destination: '' }),
-    showTerminal: async (id) => log.push(`show ${id}`),
+    resolve: async ({ action }) => (log.push(`resolve ${action}`), stacked),
+    follow: (_, { key }, { terminalId }) => void log.push(`follow ${terminalId} on ${key}`),
     othersOn: async () => null,
     hold: () => (log.push('hold'), async () => void log.push('read')),
     show: () => {},
@@ -135,4 +136,18 @@ test("a PR that can't be retargeted says why", async () => {
   const { runner, now } = start({ retarget: async () => ({ ok: false, message: 'Not allowed.' }) })
   await runner.start('ws', stack, { does: 'retarget', branch: 'APP-51_2' })
   assert.deepEqual([now().result?.tone, now().result?.lines], ['danger', ['Not allowed.']])
+})
+
+test('a conflict can be handed to Claude Code, and then has nothing left to say itself', async () => {
+  const conflict: RestackResult = { kind: 'conflict', detail: '', redo: { branches: [], steps: [], current: '' }, claude: 'available' }
+  const { runner, log, now } = start({
+    update: async () => conflict,
+    resolve: async ({ action }) => (log.push(`resolve ${action}`), { ...conflict, agent: { terminalId: 't1', branches: ['APP-51_3'] } })
+  })
+  await runner.start('ws', stack, { does: 'update' })
+  const [resolve] = now().result!.choices
+  assert.equal(resolve.label, 'Resolve with Claude Code')
+  await runner.start('ws', stack, resolve as Step)
+  assert.deepEqual(log.slice(2), ['hold', 'resolve update', 'read', 'follow t1 on APP-51'])
+  assert.equal(now().result, null)
 })

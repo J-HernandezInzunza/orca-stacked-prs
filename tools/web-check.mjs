@@ -246,6 +246,21 @@ const CASES = {
     await p.settle()
     await p.expect(`document.querySelector('#result').inert && document.querySelector('.state').textContent === 'in sync'`, 'a push that says no more')
   },
+  'A conflict, handed to Claude Code': async (p) => {
+    await p.open(`${STACK}&twists=conflict&${SLOW}`)
+    await p.settle()
+    await p.press('restack')
+    await p.expect(`document.querySelector('#result .choices button')?.textContent === 'Resolve with Claude Code'`, 'the offer')
+    await p.js(`document.querySelector('#result .choices button').focus(); document.querySelector('#result .choices button').click()`)
+    await p.expect(`document.querySelector('#result h2').textContent === 'Claude Code is on the conflict' && !document.querySelector('#result').inert`, 'it to be at work')
+    await p.expect(`document.querySelectorAll('#actions [aria-disabled]').length === 3`, 'the buttons to wait')
+    await p.js(`stage.setClaude('waiting')`)
+    await p.expect(`document.querySelector('#result').dataset.tone === 'warning'`, 'it to need you')
+    await p.js(`stage.twists.add('restacked'); stage.setClaude('done')`)
+    await p.expect(`document.querySelector('#result').dataset.tone === 'success' && document.querySelector('[data-key="APP-51_3"].is-off') === null`, 'it to be done, and the branch back on the stack')
+    await p.js(`document.querySelector('#result .choices button').click()`)
+    await p.expect(`document.querySelector('#result').inert && stage.claude === 'closed'`, 'its session to be closed')
+  },
   'Restack hits a conflict, and Push fails': async (p) => {
     await p.open(STACK)
     await p.settle()
