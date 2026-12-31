@@ -4,6 +4,7 @@ import { KNOWN_HOSTS, type PrInfo } from '../pr-host'
 import type { StackView } from '../protocol'
 import { ownership, type Claims } from '../stack-list'
 import { buildRows, parentLost, type Badge, type StackRowView } from '../tree'
+import { resolving, type Agent } from './agent'
 import type { AccountsPart } from './accounts-page'
 import { buttonsOf, type Button } from './buttons'
 import type { ClosingItem } from './closing-page'
@@ -39,7 +40,7 @@ export type Row = {
   pr: Slot<Pill>
   ci: Slot<Pill>
   /** What opening the row adds, as a term and its text. */
-  more: { term: string; text: Slot<string> }[]
+  more: { term: string; text: Slot<string>; isLong?: boolean }[]
 }
 export type Status = {
   tone: 'neutral' | 'warning' | 'danger'
@@ -81,12 +82,16 @@ const SLOW_MS = 8_000
 /** A check that's over sooner than this isn't worth changing the words for. */
 export const NOTICED_MS = 500
 
-export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE, claims: Claims = {}): Page {
+/** Claude Code on the stack's conflict, and what it has to say. */
+export type Helping = { agent: Agent | null; result: Result | null }
+
+export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE, claims: Claims = {}, helping: Helping = { agent: null, result: null }): Page {
   const { view } = loaded
   const status = statusOf(loaded, now)
   const isBusy = loaded.since !== null
   // What an action left to say is about its own stack, and so are the choices it offers.
-  const result = view?.kind === 'stack' && view.key === activity.key ? activity.result : null
+  const own = view?.kind === 'stack' && view.key === activity.key ? activity.result : null
+  const result = own ?? helping.result
   const page = { place: 'stack' as const, ticketUrl: null, items: null, status, isBusy, result }
   if (!view) {
     const problem = loaded.problems.git
@@ -105,14 +110,14 @@ export function pageOf(loaded: Loaded, now: number, activity: Activity = IDLE, c
     title: view.key,
     ticketUrl: view.ticketUrl ?? null,
     subtitle: others.length ? `${view.repo} · also in ${others.join(', ')}` : view.repo,
-    body: rowsOf(view, loaded, now, activity),
+    body: rowsOf(view, loaded, now, { ...resolving(helping.agent), ...activity.progress }),
     owner: ownerOf(view, claims),
-    repairs: repairsOf(view, loaded.prs, activity),
-    buttons: buttonsOf({ stack: view, owner: ownership(view, claims), prs: loaded.prs, running: activity.running, isFetching: loaded.waitingFor.includes('origin') })
+    repairs: repairsOf(view, loaded.prs, activity, helping.agent),
+    buttons: buttonsOf({ stack: view, owner: ownership(view, claims), prs: loaded.prs, running: activity.running, agent: helping.agent, isFetching: loaded.waitingFor.includes('origin') })
   }
 }
 
-function rowsOf(stack: Stack, loaded: Loaded, now: number, { progress }: Activity): Row[] {
+function rowsOf(stack: Stack, loaded: Loaded, now: number, progress: Activity['progress']): Row[] {
   const { prs, problems } = loaded
   const isWaiting = prs === null && !problems.prs
   // tree.ts takes null as "on their way" and holds back "in sync"; once they can't be read, git's word is all there is.
@@ -120,7 +125,9 @@ function rowsOf(stack: Stack, loaded: Loaded, now: number, { progress }: Activit
   const hasHost = problems.prs?.reason !== 'no-host'
   const entries = new Map(stack.entries.map((entry) => [entry.branch, entry]))
   const place = placesOf(stack, prs)
-  return buildRows(stack, known, progress).map((row, i, all) => {
+  // A step changes a branch's state and nothing else: what's beside it stays put until the run is over.
+  const steps = new Map(buildRows(stack, known, progress).map((row) => [row.key, progress[row.key] && row.badges[0]]))
+  return buildRows(stack, known, {}).map((row, i, all) => {
     const at = row.label.lastIndexOf('_')
     const base = { key: row.key, isCurrent: row.current, isFaded: row.faded, ...place(row.key, all[i + 1]?.key) }
     if (row.isDefault) {
@@ -129,10 +136,14 @@ function rowsOf(stack: Stack, loaded: Loaded, now: number, { progress }: Activit
     }
     const entry = entries.get(row.key)!
     const pr = prs?.byBranch[row.key]
-    const [state, ...rest] = [...row.badges].sort((a, b) => SEVERITY.indexOf(b.tone) - SEVERITY.indexOf(a.tone))
+    const [worst, ...rest] = [...row.badges].sort((a, b) => SEVERITY.indexOf(b.tone) - SEVERITY.indexOf(a.tone))
+    const step = steps.get(row.key)
+    const says = (badge: Badge, parent: string | null) => (parent && badge.text === `${entry.behind} behind` ? parent : badge.text)
+    const inFull = (badge: Badge) => says(badge, entry.parent && `${entry.behind} behind ${entry.parent}`)
+    const state = step ? { ...step, text: step.text.replace('Claude Code ', '') } : worst && { ...worst, text: says(worst, behindWhat(entry, stack.defaultBranch)) }
     // Its own column says there's no PR.
     const elsewhere = base.link === 'apart' && entry.parent ? [`on ${entry.parent}`] : []
-    const detail = [...elsewhere, ...rest.map((badge) => badge.text), row.detail.replace(/( · )?no PR$/, '')].filter(Boolean).join(' · ')
+    const detail = [...elsewhere, ...rest.map(inFull), row.detail.replace(/( · )?no PR$/, '')].filter(Boolean).join(' · ')
     return {
       ...base,
       isBase: false,
@@ -143,15 +154,28 @@ function rowsOf(stack: Stack, loaded: Loaded, now: number, { progress }: Activit
       detail,
       ...linksOf(row, isWaiting, prs !== null, hasHost),
       more: [
-        { term: 'State', text: row.badges.length ? row.badges.map((badge) => badge.text).join(', ') : WAITING },
-        { term: 'Sits on', text: entry.parent ?? 'Unknown: the branch below is gone' },
-        ...(entry.originOnly.length ? [{ term: 'Only on origin', text: entry.originOnly.join(', ') }] : []),
-        ...(entry.worktree ? [{ term: 'Checked out in', text: entry.worktree }] : []),
-        // Last, since it keeps two lines for a title that may only need one.
+        { term: 'State', text: row.badges.length ? row.badges.map(inFull).join(', ') : WAITING },
+        { term: 'Sits on', text: placeOf(entry) },
+        ...(entry.commit ? [{ term: 'Last commit', text: entry.commit }] : []),
+        ...(entry.originOnly.length ? [{ term: 'Only on origin', text: entry.originOnly.join(', '), isLong: true }] : []),
+        ...(entry.worktree ? [{ term: 'Checked out in', text: entry.worktree, isLong: true }] : []),
         { term: 'PR', text: isWaiting ? WAITING : prTitle(pr, prs !== null) }
       ]
     }
   })
+}
+
+/** The commit it's built on, which isn't its parent's latest once that has moved on. */
+function placeOf({ parent, sitsOn, behind }: Stack['entries'][number]): string {
+  if (!parent) return 'Unknown: the branch below is gone'
+  return sitsOn ? `${parent} at ${sitsOn}${behind ? ', not its latest' : ''}` : parent
+}
+
+/** Short enough for the state's place: the base by name if that fits, and a branch by its number. */
+function behindWhat({ parent }: Stack['entries'][number], base: string | null): string | null {
+  if (!parent) return null
+  if (parent !== base) return `behind ${parent.slice(parent.lastIndexOf('_'))}`
+  return `behind ${parent.length <= 'develop'.length ? parent : 'base'}`
 }
 
 /**

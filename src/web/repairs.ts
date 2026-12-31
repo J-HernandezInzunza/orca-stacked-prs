@@ -2,6 +2,7 @@
 // one that merged into its parent instead of the base. No DOM. What counts as wrong is tree.ts's.
 import { foldable, wrongTarget } from '../tree'
 import type { Prs, Stack } from './loader'
+import { whyWait, type Agent } from './agent'
 import type { RepairStep } from './result'
 import type { Activity } from './runner'
 
@@ -12,15 +13,15 @@ export type Repair = {
   choices: { step: RepairStep; label: string; isRunning: boolean; isBlocked: boolean; isRisky?: boolean }[]
 }
 
-/** One at a time, and not while Restack, Push or Update runs. */
-export function repairsOf(stack: Stack, prs: Prs | null, { running, repair }: Pick<Activity, 'running' | 'repair'> = { running: null }): Repair[] {
+/** One at a time, and not while Restack, Push, Update or Claude Code is at it. */
+export function repairsOf(stack: Stack, prs: Prs | null, { running, repair }: Pick<Activity, 'running' | 'repair'> = { running: null }, agent: Agent | null = null): Repair[] {
   const byBranch = prs?.byBranch ?? {}
   const base = stack.defaultBranch ?? 'the base branch'
   const choice = (does: RepairStep['does'], branch: string, label: string) => ({
     step: { does, branch },
     label,
     isRunning: repair?.does === does && repair.branch === branch,
-    isBlocked: !!running
+    isBlocked: !!running || !!whyWait(agent)
   })
   // The top of the stack first, as its rows are.
   return [...stack.entries].reverse().flatMap((entry): Repair[] => {

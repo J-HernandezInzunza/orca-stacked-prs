@@ -22,6 +22,9 @@ export type RestackRefusal =
   | 'no-default'
   | 'fetch-failed'
 
+/** Claude Code in its terminal, the workspace that's in, and the branches it's to put on their parents. */
+export type HandedOver = { terminalId: string; branches: string[]; workspaceId?: string }
+
 export type RestackResult =
   | { kind: 'done'; moved: string[]; /** Update only: branches already in the default branch. */ dropped?: string[] }
   | { kind: 'refused'; reason: RestackRefusal; detail: string }
@@ -32,7 +35,7 @@ export type RestackResult =
       /** The rebases to redo, in order (see RebaseStep), then back to `current`. */
       redo: { branches: string[]; steps: RebaseStep[]; current: string }
       /** Set by the worker once Claude Code is resolving it (`_6`). */
-      agent?: { terminalId: string; branches: string[] }
+      agent?: HandedOver
       /** Why Claude Code couldn't be started, if it couldn't. */
       agentError?: string
       /**

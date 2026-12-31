@@ -773,7 +773,7 @@ async function handToAgent(orca: OrcaWorkerApi, place: Place, result: Extract<Re
       command: `${shellQuote(claude)} ${shellQuote(resolvePrompt(result.redo))}`
     })
     for (const branch of result.redo.branches) orca.panels.post('stack.progress', { branch, phase: 'resolving' })
-    return { ...result, agent: { terminalId, branches: result.redo.branches } }
+    return { ...result, agent: { terminalId, branches: result.redo.branches, workspaceId: place.id } }
   } catch (error) {
     return { ...result, agentError: error instanceof Error ? error.message : String(error) }
   }
@@ -954,8 +954,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { closed: false }
     }
   })
-  orca.panels.handle('agent.alive', async ({ key, repo, terminalId }) => {
-    const place = await stackWorktree(orca, key, repo)
+  orca.panels.handle('agent.alive', async ({ key, repo, terminalId, workspaceId }) => {
+    const place = workspaceId ? { id: workspaceId } : await stackWorktree(orca, key, repo)
     if ('refused' in place || !place.id) return { alive: true }
     const { terminals, truncated } = await orca.host.call('terminal.list', { workspaceId: place.id })
     // A truncated list that lacks it might still have it: don't call it gone.

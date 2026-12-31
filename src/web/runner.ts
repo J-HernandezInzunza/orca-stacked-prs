@@ -2,8 +2,9 @@
 // its result waits where it was started. No DOM; every change goes out through `show`.
 import { parseStackBranch } from '../names'
 import type { Fix, RetargetResult, StackAuthors } from '../protocol'
-import type { FixResult, ProgressEvent, PushResult, RestackResult } from '../restack'
+import type { FixResult, HandedOver, ProgressEvent, PushResult, RestackResult } from '../restack'
 import type { Stack } from './loader'
+import { behindBase, offParent } from './next-step'
 import { askBeforePush, fixResult, pushResult, restackResult, retargetResult, type RepairStep, type Result, type Step } from './result'
 
 export type Action = 'restack' | 'push' | 'update' | 'take-origin' | 'repair'
@@ -28,7 +29,10 @@ export type RunnerDeps = {
   push(target: Target & { anyway: boolean; overwrite?: boolean }): Promise<PushResult>
   fix(target: Target & { branch: string; fix: Fix }): Promise<FixResult>
   retarget(target: Target & { branch: string }): Promise<RetargetResult>
-  showTerminal(terminalId: string): Promise<unknown>
+  /** Redoes it, and starts Claude Code on the conflict. */
+  resolve(target: Target & { action: 'restack' | 'update' }): Promise<RestackResult>
+  /** Claude Code was started. */
+  follow(workspace: string | null, stack: Stack, agent: HandedOver): void
   /** The commits' authors to ask about before a push, or null when the stack is yours. */
   othersOn(stack: Stack): Promise<StackAuthors | null>
   /** Stops reading the workspace's stack; what it returns reads it again and resolves once git is in. */
@@ -48,49 +52,58 @@ export function createRunner(deps: RunnerDeps) {
     deps.show()
   }
 
-  async function run(workspace: string | null, key: string, action: Action, work: () => Promise<Result | null>, repair: RepairStep | null = null): Promise<void> {
+  async function run(workspace: string | null, stack: Stack, action: Action, work: () => Promise<Result | null>, repair: RepairStep | null = null): Promise<void> {
     if (activityIn(workspace).running) return
     const release = deps.hold(workspace)
-    change(workspace, { key, running: action, repair, progress: {}, result: null })
+    change(workspace, { key: stack.key, running: action, repair, progress: {}, result: null })
     const [result] = await Promise.all([work().catch((error): Result => failure(action, error)), new Promise((done) => setTimeout(done, pace.leastMs))])
     // The branches, the result and the freed buttons change together, once git has the outcome.
     await release()
-    change(workspace, { running: null, repair: null, progress: {}, result })
+    if (result?.agent) deps.follow(workspace, stack, result.agent)
+    change(workspace, { running: null, repair: null, progress: {}, result: result?.agent ? null : result })
     if (result?.isBrief) setTimeout(() => activityIn(workspace).result === result && change(workspace, { result: null }), pace.briefMs)
   }
 
   function start(workspace: string | null, stack: Stack, step: Step): Promise<unknown> {
     const target = { key: stack.key, repo: stack.repo }
     const base = stack.defaultBranch ?? 'the base branch'
-    const push = (how: { anyway: boolean; overwrite?: boolean }) => run(workspace, stack.key, 'push', async () => pushResult(await deps.push({ ...target, ...how })))
+    const push = (how: { anyway: boolean; overwrite?: boolean }) => run(workspace, stack, 'push', async () => pushResult(await deps.push({ ...target, ...how })))
     switch (step.does) {
       case 'restack':
-        return run(workspace, stack.key, 'restack', async () => restackResult('restack', await deps.restack(target), base))
+        return run(workspace, stack, 'restack', async () => restackResult('restack', await deps.restack(target), base, behindBase(stack)))
       case 'update':
-        return run(workspace, stack.key, 'update', async () => restackResult('update', await deps.update(target), base))
-      case 'push':
-        return push({ anyway: false })
+        return run(workspace, stack, 'update', async () => restackResult('update', await deps.update(target), base))
+      case 'push': {
+        const staleBase = behindBase(stack) ?? undefined
+        const off = offParent(stack).map((entry) => entry.branch)
+        if (!staleBase && !off.length) return push({ anyway: false })
+        // It's known to be refused, so there's no need to try.
+        change(workspace, { key: stack.key, result: pushResult({ pushed: [], failed: [], staleBase, ...(off.length && { notOnParent: off }) }) })
+        break
+      }
       case 'push-anyway':
         return push({ anyway: true })
       case 'push-overwrite':
         // The base was checked just before this was offered.
         return push({ anyway: true, overwrite: true })
       case 'take-origin':
-        return run(workspace, stack.key, 'take-origin', async () => fixResult('take-origin', await deps.fix({ ...target, branch: step.branch, fix: 'take-origin' })))
+        return run(workspace, stack, 'take-origin', async () => fixResult('take-origin', await deps.fix({ ...target, branch: step.branch, fix: 'take-origin' })))
       case 'keep-merge':
       case 'undo-merge':
       case 'fold-merge': {
         const { does: fix, branch } = step
-        return run(workspace, stack.key, 'repair', async () => fixResult(fix, await deps.fix({ ...target, branch, fix })), step)
+        return run(workspace, stack, 'repair', async () => fixResult(fix, await deps.fix({ ...target, branch, fix })), step)
       }
       case 'retarget':
-        return run(workspace, stack.key, 'repair', async () => retargetResult(await deps.retarget({ ...target, branch: step.branch })), step)
-      case 'show-terminal':
-        return deps.showTerminal(step.terminalId)
+        return run(workspace, stack, 'repair', async () => retargetResult(await deps.retarget({ ...target, branch: step.branch })), step)
+      case 'resolve': {
+        const { action } = step
+        return run(workspace, stack, action, async () => restackResult(action, await deps.resolve({ ...target, action }), base))
+      }
       case 'dismiss':
         change(workspace, { result: null })
-        return Promise.resolve()
     }
+    return Promise.resolve()
   }
 
   return {

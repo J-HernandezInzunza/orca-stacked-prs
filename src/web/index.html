@@ -31,17 +31,20 @@
         <button id="why" type="button" aria-expanded="false" aria-controls="reason">Why?</button>
       </div>
       <div id="reason" class="fold"><p></p></div>
-      <div id="actions" class="actions" role="group" aria-label="Stack actions">
-        <button type="button" data-action="update"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="for-update" d="M12 3v12M7 10l5 5 5-5M4 20h16" /><path class="for-close-out" d="m5 13 4 4L19 7" /></svg><span>Update</span></button>
-        <button type="button" data-action="restack"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5zM3 13l9 5 9-5" /></svg><span>Restack</span></button>
-        <button type="button" data-action="push"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 20h16" /></svg><span>Push</span></button>
+      <!-- Shown by the script, which knows how much room Update needs. -->
+      <div id="actions" class="actions is-off" role="group" aria-label="Stack actions">
+        <button type="button" data-action="update"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="for-update" d="M12 3v12M7 10l5 5 5-5M4 20h16" /><path class="for-close-out" d="m5 13 4 4L19 7" /></svg><span class="label" data-widest="Update from develop"><span>Update</span></span></button>
+        <div class="pair">
+          <button type="button" data-action="restack"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4-9 5 9 5 9-5zM3 14.5l9 5 9-5" /></svg><span class="label"><span>Restack</span></span></button>
+          <button type="button" data-action="push"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 20h16" /></svg><span class="label"><span>Push</span></span></button>
+        </div>
       </div>
       <div id="closing-actions" class="actions" role="group" aria-label="Close out" hidden>
-        <button type="button" data-action="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg><span>Back to stack</span></button>
-        <button type="button" data-action="run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" /></svg><span>Close out</span></button>
+        <button type="button" data-action="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg><span class="label"><span>Back to stack</span></span></button>
+        <button type="button" data-action="run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" /></svg><span class="label"><span>Close out</span></span></button>
       </div>
       <div id="accounts-actions" class="actions" role="group" aria-label="Bitbucket and Jira" hidden>
-        <button type="button" data-action="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg><span>Back</span></button>
+        <button type="button" data-action="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg><span class="label"><span>Back</span></span></button>
       </div>
     </div>
 

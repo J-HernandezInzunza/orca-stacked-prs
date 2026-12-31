@@ -4,13 +4,15 @@
 import { ownership, type Claims } from '../stack-list'
 import { createAccounts } from './accounts'
 import { accountsPageOf } from './accounts-page'
+import { createFollower, type Agents } from './agent'
+import { roomFor } from './buttons'
 import { createCloser } from './closer'
 import { closingPageOf, REMOVE } from './closing-page'
 import { listPageOf } from './list-page'
 import { createLister } from './lister'
 import { createLoader, NOTHING, opened, stackIn, type Loaded, type Stack } from './loader'
 import { createMemory } from './memory'
-import { pageOf, whyNoStack, type Page } from './page'
+import { pageOf, whyNoStack, type Helping, type Page } from './page'
 import { createRunner } from './runner'
 import { createView } from './view'
 
@@ -58,7 +60,13 @@ function page(): Page {
   if (at === ACCOUNTS) return accountsPageOf(accounts.now(), Date.now())
   if (at === CLOSING && closing) return closingPageOf(closing, Date.now())
   if (isListing()) return listPageOf(lister.now(), Date.now(), { reason: at === HERE ? reason : null, current: currentStack() })
-  return pageOf(loaded, Date.now(), runner.activityIn(workspace()), claims)
+  return pageOf(loaded, Date.now(), runner.activityIn(workspace()), claims, helping())
+}
+
+/** Claude Code on the shown stack's conflict, and what it has to say. */
+function helping(): Helping {
+  const stack = loaded.view
+  return stack?.kind === 'stack' ? { agent: follower.on(stack), result: follower.resultOn(stack) } : { agent: null, result: null }
 }
 
 /** The focused workspace's stack, or null without one. Undefined until it's read: Orca's own list can be behind git. */
@@ -92,7 +100,11 @@ function go(where: string): void {
 
 /** What the loader reads: an opened stack, or whatever is focused. */
 const followed = () => (stackIn(at) ? at : (focused ?? null))
-const refresh = () => (shown === LIST ? lister.refresh() : loader.refresh())
+function refresh(): void {
+  if (shown === LIST) return lister.refresh()
+  loader.refresh()
+  withStack((stack) => follower.look(stack, true))
+}
 
 function showAccounts(): void {
   beforeAccounts = at
@@ -124,9 +136,22 @@ const runner = createRunner({
   push: (target) => orca.plugin.request('stack.push', target, LONGEST),
   retarget: (target) => orca.plugin.request('pr.retarget', target, LONGEST),
   fix: (target) => orca.plugin.request('stack.fix', target, LONGEST),
-  showTerminal: (terminalId) => orca.plugin.request('agent.focus', { terminalId }),
+  resolve: (target) => orca.plugin.request('agent.resolve', target, LONGEST),
+  follow: (where, stack, agent) => follower.follow(where, stack, agent),
   othersOn: async (stack) => (ownership(stack, await readClaims()) === 'mine' ? null : (stack.authors ?? null)),
   hold: (where) => loader.hold(where),
+  show: () => draw()
+})
+
+const follower = createFollower({
+  recall: async () => (await orca.storage.get('agents')) as Agents | undefined,
+  remember: (agents) => orca.storage.set('agents', agents),
+  readStack: (target) => orca.plugin.request('stack.get', target),
+  isClean: async (target) => (await orca.plugin.request('repo.clean', target)).clean,
+  ask: (target) => orca.plugin.request('agent.alive', target),
+  showTerminal: (terminalId) => orca.plugin.request('agent.focus', { terminalId }),
+  closeTerminal: (terminalId) => orca.plugin.request('agent.close', { terminalId }),
+  changed: () => at !== CLOSING && loader.focus(followed()),
   show: () => draw()
 })
 
@@ -178,7 +203,12 @@ const view = createView({
   choose(choice) {
     if (shown === ACCOUNTS) accounts.dismiss()
     else if (shown === CLOSING || choice.does === 'carry-on' || choice.does === 'delete-anyway') closer.choose(choice)
-    else withStack((stack) => runner.start(workspace(), stack, choice))
+    else withStack((stack) => {
+      const agent = follower.on(stack)
+      if (!agent || runner.activityIn(workspace()).result) return runner.start(workspace(), stack, choice)
+      if (choice.does === 'check-agent') loader.refresh()
+      return follower.choose(agent, choice)
+    })
   },
   own: (step) => withStack((stack) => (step === 'forget' ? closeOut(stack, 'forget') : setClaim(stack.key, step === 'undo' ? null : step))),
   tick: (id, isOn) => (id === REMOVE ? closer.setRemove(isOn) : closer.tick(id, isOn)),
@@ -195,7 +225,7 @@ const view = createView({
   },
   showOlder: lister.showOlder,
   toggled: (open) => memory.rememberPlace(workspace(), { open })
-})
+}, roomFor(memory.recallBase()))
 
 const loader = createLoader({
   readStack: (where) => orca.plugin.request('stack.get', stackIn(where) ?? {}),
@@ -207,7 +237,10 @@ const loader = createLoader({
   show(next) {
     const isNewer = next.viewReadAt !== loaded.viewReadAt
     loaded = next
-    if (isNewer) void readClaims().then(draw)
+    if (isNewer) {
+      void readClaims().then(draw)
+      withStack(follower.look)
+    }
     if (loaded.view) reason = loaded.view.kind === 'stack' ? null : whyNoStack(loaded.view)
     draw()
     // Git changed, so the list may have too.
@@ -223,10 +256,13 @@ setInterval(draw, 500)
 const look = () => document.hidden || void loader.look()
 setInterval(look, 1000)
 addEventListener('focus', look)
+// A terminal that's closed says nothing, and nor does a tree that's clean again.
+setInterval(() => withStack(follower.look), 10_000)
 
 addEventListener('scrollend', () => memory.rememberPlace(shown ?? null, { scroll: scrollY }))
 
 orca.plugin.on('closeout.progress', (step) => closer.onProgress(step))
+orca.on('agent.status.changed', (event) => follower.onStatus(event))
 orca.plugin.on('stack.progress', (step) => runner.onProgress(step))
 // Orca sends each new listener the focused workspace first.
 orca.on('workspace.changed', ({ context }) => {

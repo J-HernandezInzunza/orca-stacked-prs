@@ -2,7 +2,8 @@
 // at three sidebar widths, and watches every frame. A case fails if anything on screen changes place by itself.
 //
 //   npm run web:check                    # prints a table, and fails if something moved
-//   npm run web:check -- --shots <dir>   # also takes pictures of the main states
+//   npm run web:check -- --part 1/4      # plays a quarter of it: CI runs the quarters side by side
+//   npm run web:check -- --shots <dir>   # takes pictures of the main states instead
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openPanel, sleep, until, withChrome } from './chrome.mjs'
@@ -15,18 +16,25 @@ const SLOW = 'wait=1200,2500,2500'
 /**
  * Runs in the page: Chrome's own layout-shift score, and every part that isn't where it was a frame ago. A card standing
  * aside slides on purpose, so that's kept apart, by branch: its steps, and what's in the card is measured from the card.
+ * So are the steps in which a state grows or shrinks to new words.
  */
 function watch() {
   const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, #accounts h2, #accounts input, #accounts label, #accounts button, #owner, #owner h2, #owner button, #repairs button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
   const places = new WeakMap()
-  const watched = { shift: 0, shifted: [], moved: {}, slides: {}, resized: {}, biggestStep: 0, animations: 0 }
+  const watched = { shift: 0, shifted: [], moved: {}, slides: {}, glides: {}, resized: {}, biggestStep: 0, animations: 0 }
   const heights = new WeakMap()
   const asides = new Map()
+  const states = new Map()
   window.watched = watched
   new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
+      // Chrome counts a glide beside a state as a jump, though it starts where it was. `look` measures those itself.
+      if (entry.sources.length && entry.sources.every(({ node }) => node?.matches?.('.about .detail'))) continue
       watched.shift += entry.value
-      for (const { node } of entry.sources) watched.shifted.push(node?.id || node?.className || node?.nodeName)
+      for (const { node, previousRect: from, currentRect: to } of entry.sources) {
+        const said = document.querySelector('#result h2').textContent
+        watched.shifted.push(`${node?.id || node?.className || node?.nodeName} from ${from.top}, ${from.height} high, to ${to.top}, ${to.height} high, at "${said}"`)
+      }
     }
   }).observe({ type: 'layout-shift', buffered: true })
   const look = () => {
@@ -37,6 +45,10 @@ function watch() {
       const step = aside - (asides.get(key) ?? aside)
       asides.set(key, aside)
       if (step) (watched.slides[key] ??= []).push(Math.round(step * 10) / 10)
+      const { width } = card.querySelector('.state').getBoundingClientRect()
+      const change = width - (states.get(key) ?? width)
+      states.set(key, width)
+      if (change) (watched.glides[key] ??= []).push(Math.round(change * 10) / 10)
     }
     // Why something under it moved.
     for (const part of document.querySelectorAll('.row, #owner > *')) {
@@ -53,7 +65,9 @@ function watch() {
       const { left, top } = part.getBoundingClientRect()
       const card = part.closest('.card')
       const aside = card ? parseFloat(getComputedStyle(card).translate) || 0 : 0
-      const place = { left: left - aside, top: part.closest('#top') ? top : top + scrollY }
+      // What's beside a state is measured from it: the two may only move as one.
+      const state = part.matches('.about .detail') ? part.previousElementSibling.getBoundingClientRect().right : 0
+      const place = { left: left - (state || aside), top: part.closest('#top') ? top : top + scrollY }
       const before = places.get(part)
       places.set(part, place)
       if (!before) continue
@@ -87,13 +101,18 @@ function player(tab, url, width) {
     /** Presses one of the stack's buttons, from the keyboard's focus. */
     press: (action) => js(`{ const button = document.querySelector('[data-action="${action}"]'); button.focus(); button.click() }`),
     /** From here on only: what came before was someone else's case. */
-    restart: () => js('Object.assign(watched, { shift: 0, shifted: [], moved: {}, slides: {}, resized: {}, biggestStep: 0, animations: 0 })'),
+    restart: () => js('Object.assign(watched, { shift: 0, shifted: [], moved: {}, slides: {}, glides: {}, resized: {}, biggestStep: 0, animations: 0 })'),
     /** Only this branch's card slid, all one way, in small steps. */
     async expectSlide(branch, way) {
       const slides = await js('watched.slides')
       const steps = slides[branch] ?? []
       const isSmooth = steps.length >= 4 && steps.every((step) => step * way >= 0 && Math.abs(step) <= 8)
       if (Object.keys(slides).join() !== branch || !isSmooth) throw new Error(`Expected only ${branch} to slide: ${JSON.stringify(slides)}`)
+    },
+    /** This branch's state took its new width in small steps. */
+    async expectGlide(branch) {
+      const steps = (await js('watched.glides'))[branch] ?? []
+      if (steps.length < 4 || steps.some((step) => Math.abs(step) > 16)) throw new Error(`Expected the state of ${branch} to glide: ${JSON.stringify(steps)}`)
     },
     async expect(code, what) {
       if (!(await js(code))) throw new Error(`Expected ${what}`)
@@ -107,7 +126,26 @@ const STACK = 'stack=APP-51'
 const FITS = `[...document.querySelectorAll('#top .actions button, #result')].every((part) => {
   const { left, right, bottom } = part.getBoundingClientRect()
   return left >= 0 && right <= innerWidth && bottom <= innerHeight && part.scrollWidth <= part.clientWidth
-}) && [...document.querySelectorAll('.actions span, .tick span, .press, #owner button, .links .pill, .repos .pill')].every((text) => text.scrollWidth <= text.clientWidth + 1)`
+}) && [...document.querySelectorAll('.label > span, .state, .tick span, .press, #owner button, .links .pill, .repos .pill')].every((text) => text.scrollWidth <= text.clientWidth + 1)`
+/** Runs in the page: no words cut off, and every icon halfway down its button. */
+const BUTTONS_FIT = `[...document.querySelectorAll('#actions button')].every((button) => {
+  const words = button.querySelector('.label > span')
+  const icon = [...button.querySelectorAll('path')].find((path) => path.checkVisibility())?.getBoundingClientRect()
+  const { top, height } = button.getBoundingClientRect()
+  return words.scrollWidth <= words.clientWidth + 1 && words.scrollHeight <= words.clientHeight + 1 && height >= 34 && (!icon || Math.abs(icon.top + icon.height / 2 - top - height / 2) < 0.6)
+})`
+/** Runs in the page: on every card, the dot, the name and the state are at the same places, and what's beside the state is right after it. */
+const IN_LINE = `(() => {
+  const places = [...document.querySelectorAll('#stack > .row:not(.is-off) .card')].map((card) => {
+    const from = card.getBoundingClientRect()
+    const [dot, name, state, detail] = ['.dot', '.name', '.state', '.detail'].map((part) => card.querySelector(part).getBoundingClientRect())
+    const starts = [dot, name, state].map(({ left, top }) => [left - from.left, top - from.top].map(Math.round))
+    return [...starts, Math.round(detail.left - state.right), Math.round(detail.top - from.top)].join(' ')
+  })
+  return places.length > 1 && new Set(places).size === 1
+})()`
+/** Runs in the page: where each button is. */
+const ROWS_OF_BUTTONS = `[...document.querySelectorAll('#actions button')].map((button) => { const { left, top, width } = button.getBoundingClientRect(); return [left, top, width].map(Math.round).join(' ') }).join(', ')`
 const MISFITS = `[...document.querySelectorAll('.links .pill, .repos .pill')].filter((text) => text.scrollWidth > text.clientWidth + 1).map((text) => text.textContent + ' ' + text.scrollWidth + '>' + text.clientWidth).join(', ')`
 const FINISHED = 'stack=APP-38'
 /** Runs in the page: how each row of the close-out page stands. */
@@ -242,9 +280,97 @@ const CASES = {
     await p.expectSlide('APP-51_3', -1)
     await p.expect(`document.querySelector('.is-off') === null && document.querySelector('.row').dataset.link === 'joined'`, 'the link to be back')
     await p.expect(FITS, 'the buttons and the result to fit')
+    await p.expect(BUTTONS_FIT, 'the icons to be in line')
+    await p.expect(IN_LINE, 'the base to be in line with the branches')
     await p.press('push')
     await p.settle()
     await p.expect(`document.querySelector('#result').inert && document.querySelector('.state').textContent === 'in sync'`, 'a push that says no more')
+  },
+  'Restack on a develop that moved on, then Update and Push': async (p) => {
+    const push = `document.querySelector('[data-action="push"]')`
+    const isNext = (action) => p.expect(`document.querySelectorAll('.is-next').length === 1 && document.querySelector('.is-next').dataset.action === '${action}'`, `${action} to be next`)
+    await p.open(`${STACK}&twists=base-moved`)
+    await p.settle()
+    await p.js(`window.details = new Set(); const look = () => { details.add([...document.querySelectorAll('.detail')].map((detail) => detail.textContent).join('; ')); requestAnimationFrame(look) }; look()`)
+    await p.press('restack')
+    await p.settle()
+    await p.expect(`document.querySelector('#result .choices').textContent === 'Update from develop'`, 'Update to be what follows a Restack')
+    await p.expect(`${push}.ariaDisabled === 'true' && ${push}.title === 'APP-51_1 is 1 commit behind develop. Update first.'`, 'Push to wait, and to say why')
+    await isNext('update')
+    await p.expect(IN_LINE, 'what is beside each state to be right after it')
+    await p.press('push')
+    await sleep(600)
+    await p.expect(`[...document.querySelectorAll('#result .choices button')].some((button) => button.textContent === 'Push anyway')`, 'a way to push anyway')
+    await p.restart()
+    await p.press('update')
+    await p.settle()
+    await p.expectGlide('APP-51_1')
+    await isNext('push')
+    await p.press('push')
+    await p.settle()
+    await p.expect(`details.size === 1`, "what's beside the states to stay the same all along")
+  },
+  'A Restack with the branch open': async (p) => {
+    const line = (term) => p.js(`[...document.querySelectorAll('.more.is-open dt')].find((dt) => dt.textContent === '${term}').nextElementSibling.textContent`)
+    await p.open(STACK)
+    await p.settle()
+    await p.js(`document.querySelector('.open').click()`)
+    await sleep(400)
+    const [place, commit] = [await line('Sits on'), await line('Last commit')]
+    if (!/^APP-51_2 at [0-9a-f]{7}, not its latest$/.test(place)) throw new Error(`It sits on ${place}`)
+    await p.expect(`(() => { const list = document.querySelector('.more.is-open dl'); return list.getBoundingClientRect().bottom - list.lastElementChild.getBoundingClientRect().bottom <= 14 })()`, 'nothing empty under the last line')
+    await p.restart()
+    await p.press('restack')
+    await p.settle()
+    if (!/^APP-51_2 at [0-9a-f]{7}$/.test(await line('Sits on')) || (await line('Last commit')) === commit) throw new Error('Expected the new commits, in place')
+  },
+  'A base with a long name': async (p) => {
+    await p.open(`${STACK}&twists=long-base&${SLOW}`, { isReopened: true })
+    await p.settle()
+    await p.expect(BUTTONS_FIT, 'the buttons to show their words, with the icons in line')
+    await p.expect(IN_LINE, 'the base to be in line with the branches')
+    await p.expect(`document.querySelector('[data-action="update"]').getBoundingClientRect().bottom < document.querySelector('[data-action="restack"]').getBoundingClientRect().top || innerWidth >= 900`, 'Update to have the row to itself')
+    await p.restart()
+    await p.press('update')
+    await p.settle()
+  },
+  'Widths where Update goes from its own row to a shared one': async (p) => {
+    for (const width of [500, 560, 620, 700]) {
+      for (const twists of ['base-moved', 'base-moved,long-base']) {
+        // The first time ever, a long name is news: it can take a row of its own when it comes in. After that it's remembered.
+        for (const isReopened of [false, true]) {
+          await p.open(`${STACK}&twists=${twists}`, { width, isReopened })
+          await p.settle()
+        }
+        await p.expect(BUTTONS_FIT, `the buttons to fit in ${width} px, with ${twists}`)
+        const before = await p.js(ROWS_OF_BUTTONS)
+        await p.press('update')
+        await sleep(100)
+        await p.expect(`${ROWS_OF_BUTTONS} === '${before}'`, `Updating… to keep the rows in ${width} px`)
+        await p.settle()
+        const { shift, shifted, moved } = await p.js('watched')
+        if (shift || Object.keys(moved).length) throw new Error(`In ${width} px with ${twists}: ${JSON.stringify({ moved, shifted })}`)
+      }
+    }
+  },
+  'A conflict, handed to Claude Code': async (p) => {
+    const says = (title) => until(() => p.js(`!document.querySelector('#result').inert && document.querySelector('#result h2').textContent === '${title}'`), title).then(() => sleep(300))
+    await p.open(`${STACK}&twists=conflict&${SLOW}`)
+    await p.settle()
+    await p.press('restack')
+    await says('Two branches change the same lines')
+    await p.js(`document.querySelector('#result .choices button').focus(); document.querySelector('#result .choices button').click()`)
+    await says('Claude Code is on the conflict')
+    await p.expect(`document.querySelectorAll('#actions [aria-disabled]').length === 3`, 'the buttons to wait')
+    await p.js(`stage.setClaude('waiting')`)
+    await says('Claude Code needs you')
+    await p.js(`stage.twists.add('restacked'); stage.setClaude('done')`)
+    await says('Claude Code resolved it')
+    await until(() => p.js(`document.querySelector('#stack .is-off') === null`), 'the branch to be back on the stack')
+    await p.settle()
+    await p.js(`document.querySelector('#result .choices button').click()`)
+    await until(() => p.js(`document.querySelector('#result').inert && stage.claude === 'closed'`), 'its session to be closed')
+    await sleep(400)
   },
   'Restack hits a conflict, and Push fails': async (p) => {
     await p.open(STACK)
@@ -561,6 +687,8 @@ const LANDINGS = [
 const SHOTS = {
   'first-open': ['wait=60000,0,0', () => sleep(500)],
   joined: ['twists=restacked,pushed', (p) => p.settle()],
+  'base-moved': ['twists=restacked,base-moved', (p) => p.settle()],
+  'long-base': ['twists=long-base', (p) => p.settle()],
   'middle-off': ['twists=middle-behind', (p) => p.settle()],
   'git-only': ['wait=60,60000,60000', () => sleep(1000)],
   stack: ['', (p) => p.settle()],
@@ -595,47 +723,57 @@ async function takeShots(tab, p, width, dir) {
   }
 }
 
-const shotsAt = process.argv.indexOf('--shots')
+const option = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null)
+const shots = option('--shots')
+const [part, parts] = (option('--part') ?? '1/1').split('/').map(Number)
+const mine = (all) => all.filter((_, i) => i % parts === part - 1)
 const { url, stop } = await serve()
 let failures = 0
+
+/** Plays this part's cases in one width. What each comes to: '0', or what went wrong. */
+async function playCases(tab, p) {
+  const found = {}
+  for (const [name, play] of mine(Object.entries(CASES))) {
+    try {
+      await play(p)
+      const { shift, shifted, moved, resized } = await p.js('watched')
+      const changes = Object.entries(moved).map(([what, px]) => `${what} ${px}px`)
+      if (changes.length) changes.push(...Object.entries(resized).map(([what, change]) => `${what} went from ${change}px`))
+      // Chrome's own word on what shifted, for what the parts above don't cover.
+      if (shift && !changes.length) changes.push(...new Set(shifted))
+      found[name] = shift || changes.length ? `${shift.toFixed(4)} (${changes.join(', ')})` : '0'
+    } catch (error) {
+      found[name] = error.message
+    }
+    if (found[name] !== '0') failures++
+  }
+  for (const [name, query, change] of mine(LANDINGS)) {
+    try {
+      found[name] = `${await landing(p, tab, query, change)}px a frame`
+    } catch (error) {
+      failures++
+      found[name] = error.message
+    }
+  }
+  return found
+}
+
 const results = await Promise.all(
   WIDTHS.map((width) =>
     withChrome(async (tab) => {
       await tab.send('Page.enable')
       await tab.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${watch})()` })
       const p = player(tab, url, width)
-      const found = {}
-      for (const [name, play] of Object.entries(CASES)) {
-        try {
-          await play(p)
-          const { shift, shifted, moved, resized } = await p.js('watched')
-          const parts = Object.entries(moved).map(([part, px]) => `${part} ${px}px`)
-          if (parts.length) parts.push(...Object.entries(resized).map(([part, change]) => `${part} went from ${change}px`))
-          // Chrome's own word on what shifted, for what the parts above don't cover.
-          if (shift && !parts.length) parts.push(...new Set(shifted))
-          found[name] = shift || parts.length ? `${shift.toFixed(4)} (${parts.join(', ')})` : '0'
-        } catch (error) {
-          found[name] = error.message
-        }
-        if (found[name] !== '0') failures++
-      }
-      for (const [name, query, change] of LANDINGS) {
-        try {
-          found[name] = `${await landing(p, tab, query, change)}px a frame`
-        } catch (error) {
-          failures++
-          found[name] = error.message
-        }
-      }
-      if (shotsAt > 0) await takeShots(tab, p, width, process.argv[shotsAt + 1])
-      return found
+      return shots ? takeShots(tab, p, width, shots) : playCases(tab, p)
     })
   )
 )
 stop()
 
-console.log(`\nLayout shift, by the panel's width\n\n| | ${WIDTHS.map((width) => `${width} px`).join(' | ')} |\n|---|${'---|'.repeat(WIDTHS.length)}`)
-for (const name of Object.keys(results[0])) console.log(`| ${name} | ${results.map((found) => found[name]).join(' | ')} |`)
+if (!shots) {
+  console.log(`\nLayout shift, by the panel's width\n\n| | ${WIDTHS.map((width) => `${width} px`).join(' | ')} |\n|---|${'---|'.repeat(WIDTHS.length)}`)
+  for (const name of Object.keys(results[0])) console.log(`| ${name} | ${results.map((found) => found[name]).join(' | ')} |`)
+}
 if (failures) {
   console.error(`\n${failures} went wrong.`)
   process.exitCode = 1

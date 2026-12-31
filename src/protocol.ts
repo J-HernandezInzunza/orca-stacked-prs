@@ -203,8 +203,8 @@ declare module 'orca' {
     'pr.retarget': { input: Keyed & { branch: string }; output: RetargetResult }
     /** Closes the agent's terminal, ending its session; false when it was already gone. */
     'agent.close': { input: { terminalId: string }; output: { closed: boolean } }
-    /** Whether the agent's terminal still exists in the workspace the stack's rebases run in, with Orca's state for it when Orca has one. */
-    'agent.alive': { input: Keyed & { terminalId: string }; output: { alive: boolean; state?: 'working' | 'blocked' | 'waiting' | 'done' } }
+    /** Whether the agent's terminal still exists in the workspace it was started in (without `workspaceId`, the one the stack's rebases run in, which can't be told halfway through one), with Orca's state for it when Orca has one. */
+    'agent.alive': { input: Keyed & { terminalId: string; workspaceId?: string }; output: { alive: boolean; state?: 'working' | 'blocked' | 'waiting' | 'done' } }
     /**
      * Starts Claude Code on a conflict the person agreed to hand it: redoes `action` (Restack or Update),
      * which reproduces the conflict from git, and hands that to Claude Code.

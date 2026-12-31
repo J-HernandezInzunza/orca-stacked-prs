@@ -24,18 +24,33 @@ test('a branch behind the one below: Restack is ready, and Push waits for it', (
   assert.equal(update.blocked, null)
   assert.equal(restack.blocked, null)
   assert.equal(push.blocked, "APP-51_3 isn't on APP-51_2. Restack first.")
+  assert.equal(push.canAsk, true)
+})
+
+test('off its parent on a base that moved on too: Push names Update, which does both', () => {
+  const { update, push } = buttons(stackWith({ behind: 1 }))
+  assert.equal(push.blocked, "APP-51_3 isn't on APP-51_2. Update first, which restacks too.")
+  assert.deepEqual([update.isNext, push.canAsk], [true, true])
 })
 
 test('the lowest branch behind the base is for Update, not Restack', () => {
-  const { restack, push } = buttons(stackWith({ behind: 2, needsPush: true }, {}, onParents))
+  const { update, restack, push } = buttons(stackWith({ behind: 2, needsPush: true }, {}, onParents))
   assert.equal(restack.blocked, 'Every branch sits on the one below.')
-  assert.equal(push.blocked, null)
+  assert.equal(push.blocked, 'APP-51_1 is 2 commits behind develop. Update first.')
+  assert.deepEqual([update.isNext, push.isNext, push.canAsk], [true, false, true], 'pressing Push still says how to push anyway')
 })
 
 test('Push says how many branches it would send', () => {
   assert.equal(buttons(stackWith({}, { needsPush: true }, { ...onParents, needsPush: true })).push.text, 'Push 2 branches')
   assert.equal(buttons(stackWith({}, {}, { ...onParents, needsPush: true })).push.text, 'Push 1 branch')
-  assert.equal(buttons(stackWith({}, {}, onParents)).push.blocked, 'Origin has every branch as it is here.')
+  const { push } = buttons(stackWith({}, {}, onParents))
+  assert.deepEqual([push.blocked, push.canAsk], ['Origin has every branch as it is here.', false])
+})
+
+test('Update keeps room for its longest words, whatever it says now', () => {
+  const update = (base: string, running: 'update' | null = null) => buttons({ ...stackWith(), defaultBranch: base }, { running }).update
+  assert.deepEqual([update('release/2026', 'update').text, update('release/2026', 'update').widest], ['Updating…', 'Update from release/2026'])
+  assert.equal(update('main').widest, 'Update from develop', 'a short name moves nothing when it comes in')
 })
 
 test('while one runs it says so, and the others say what they wait for', () => {

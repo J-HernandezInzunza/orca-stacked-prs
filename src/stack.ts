@@ -43,6 +43,10 @@ export type StackEntry = {
   ahead: number | null
   /** Commits in its parent not on this branch; null without a parent. */
   behind: number | null
+  /** Its latest commit, as `<short id> <subject>`. Not in an answer the panel kept from before it was read. */
+  commit?: string
+  /** Short id of the commit in its parent that it's built on: the parent's latest only when `behind` is 0. */
+  sitsOn?: string
   /** Path of another worktree that has this branch checked out, or null. */
   worktree: string | null
   /** Local and origin differ, or origin doesn't have it yet. */
@@ -198,13 +202,16 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
 
   const refs = await run(
     'for-each-ref',
-    '--format=%(refname)',
+    '--format=%(refname)%00%(objectname:short=7) %(contents:subject)',
     `refs/heads/${key}_*`,
     `refs/remotes/origin/${key}_*`
   )
   const local = new Set<number>()
   const onOrigin = new Set<number>()
-  for (const ref of refs.stdout.split('\n').filter(Boolean)) {
+  const commits = new Map<string, string>()
+  for (const line of refs.stdout.split('\n').filter(Boolean)) {
+    const [ref, commit] = line.split('\0')
+    commits.set(ref, commit)
     const remote = ref.startsWith('refs/remotes/origin/')
     const name = ref.replace(remote ? 'refs/remotes/origin/' : 'refs/heads/', '')
     const branch = parseStackBranch(name)
@@ -271,6 +278,15 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
   const builtOn = async (lower: string, ref: string) => (await forkPoint(git, repo, ref, lower, defaultRef)) !== null
 
 
+  // An older commit of the parent when that moved ahead, and this branch's own copy of it when that was rewritten.
+  const placeOn = async (parentRef: string, ref: string, behind: number | null) => {
+    const latest = behind === 0 && commits.get(parentRef)
+    if (latest) return latest.split(' ')[0]
+    const fork = behind === 0 ? parentRef : parentRef === defaultRef ? null : await forkPoint(git, repo, ref, parentRef, defaultRef)
+    const place = fork ?? (await run('merge-base', parentRef, ref)).stdout
+    return place ? (await run('rev-parse', '--short=7', place)).stdout || undefined : undefined
+  }
+
   const tipOf = async (ref: string) => (await run('rev-parse', ref)).stdout
   // Merged = a merge commit brought this tip in, and the branch had commits of its own
   // (an empty branch shares its parent's tip, which may itself be a merged tip).
@@ -282,6 +298,8 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
 
   const positions = [...new Set([...local, ...onOrigin])].sort((a, b) => a - b)
   const entries: StackEntry[] = []
+  // Read beside the rest, since nothing else waits for them.
+  const places: Promise<string | undefined>[] = []
   for (const position of positions) {
     const branch = branchName(position)
     let parent: string | null = null
@@ -375,6 +393,7 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
       mergedInto = parent
     }
 
+    places.push(parentRef ? placeOn(parentRef, refFor(position), behind) : Promise.resolve(undefined))
     entries.push({
       branch,
       position,
@@ -385,6 +404,7 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
       onOrigin: onOrigin.has(position),
       ahead,
       behind,
+      commit: commits.get(refFor(position)),
       worktree: worktrees.get(branch) ?? null,
       needsPush,
       originOnly,
@@ -393,6 +413,8 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
       merged: inDefaultAs === 'patch' || (inDefaultAs === 'ancestor' && (await mergedIn(refFor(position), builtOnRef ?? parentRef)))
     })
   }
+
+  for (const [i, sitsOn] of (await Promise.all(places)).entries()) entries[i].sitsOn = sitsOn
 
   return { kind: 'stack', key, current, defaultBranch, fetchedAt: await lastFetch(run, repo), entries }
 }

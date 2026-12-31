@@ -5,7 +5,9 @@ import type { Stack } from './loader'
 import type { Step } from './result'
 import { createRunner, pace, type RunnerDeps } from './runner'
 
-const stack = (showcase('APP-51').requests as unknown as { 'stack.get'(input: null): Stack })['stack.get'](null)
+const made = (showcase('APP-51').requests as unknown as { 'stack.get'(input: null): Stack })['stack.get'](null)
+/** Every branch on the one below, so a push isn't refused before the worker hears of it. */
+const stack = { ...made, entries: made.entries.map((entry) => ({ ...entry, behind: 0 })) }
 const clean: PushResult = { pushed: ['APP-51_3'], failed: [] }
 const stacked: RestackResult = { kind: 'done', moved: ['APP-51_3'] }
 const settled = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -20,7 +22,8 @@ function start(changes: Partial<RunnerDeps> = {}) {
     push: async ({ anyway, overwrite }) => (log.push(`push${anyway ? ' anyway' : ''}${overwrite ? ' overwrite' : ''}`), clean),
     fix: async ({ branch, fix }) => (log.push(`${fix} ${branch}`), { ok: true, detail: '' }),
     retarget: async ({ branch }) => (log.push(`retarget ${branch}`), { ok: true, id: 1, destination: '' }),
-    showTerminal: async (id) => log.push(`show ${id}`),
+    resolve: async ({ action }) => (log.push(`resolve ${action}`), stacked),
+    follow: (_, { key }, { terminalId }) => void log.push(`follow ${terminalId} on ${key}`),
     othersOn: async () => null,
     hold: () => (log.push('hold'), async () => void log.push('read')),
     show: () => {},
@@ -135,4 +138,45 @@ test("a PR that can't be retargeted says why", async () => {
   const { runner, now } = start({ retarget: async () => ({ ok: false, message: 'Not allowed.' }) })
   await runner.start('ws', stack, { does: 'retarget', branch: 'APP-51_2' })
   assert.deepEqual([now().result?.tone, now().result?.lines], ['danger', ['Not allowed.']])
+})
+
+test('a conflict can be handed to Claude Code, and then has nothing left to say itself', async () => {
+  const conflict: RestackResult = { kind: 'conflict', detail: '', redo: { branches: [], steps: [], current: '' }, claude: 'available' }
+  const { runner, log, now } = start({
+    update: async () => conflict,
+    resolve: async ({ action }) => (log.push(`resolve ${action}`), { ...conflict, agent: { terminalId: 't1', branches: ['APP-51_3'], workspaceId: 'ws' } })
+  })
+  await runner.start('ws', stack, { does: 'update' })
+  const [resolve] = now().result!.choices
+  assert.equal(resolve.label, 'Resolve with Claude Code')
+  await runner.start('ws', stack, resolve as Step)
+  assert.deepEqual(log.slice(2), ['hold', 'resolve update', 'read', 'follow t1 on APP-51'])
+  assert.equal(now().result, null)
+})
+
+test('a push that is known to be refused asks right away, and can still be made', async () => {
+  const moved = { ...stack, entries: stack.entries.map((entry, i) => ({ ...entry, behind: i ? 0 : 1 })) }
+  const { runner, log, now } = start()
+  await runner.start('ws', moved, { does: 'push' })
+  assert.equal(log.length, 0)
+  assert.deepEqual(now().result?.choices.map(({ does }) => does), ['update', 'push-anyway'])
+  await runner.start('ws', moved, { does: 'push-anyway' })
+  assert.ok(log.includes('push anyway'))
+})
+
+test('after a Restack on a base that moved on, Update is what is offered', async () => {
+  const { runner, now } = start()
+  await runner.start('ws', { ...stack, entries: stack.entries.map((entry, i) => ({ ...entry, behind: i === 1 ? 0 : 1 })) }, { does: 'restack' })
+  assert.deepEqual(now().result?.choices.map(({ does }) => does), ['update'])
+})
+
+test("Push on a branch that's off its parent offers what puts it back", async () => {
+  const offers = async (...behind: number[]) => {
+    const { runner, log, now } = start()
+    await runner.start('ws', { ...stack, entries: stack.entries.map((entry, i) => ({ ...entry, behind: behind[i] })) }, { does: 'push' })
+    assert.equal(log.length, 0)
+    return now().result?.choices.map(({ does }) => does)
+  }
+  assert.deepEqual(await offers(0, 0, 1), ['restack'])
+  assert.deepEqual(await offers(1, 0, 1), ['update'], 'which restacks too')
 })

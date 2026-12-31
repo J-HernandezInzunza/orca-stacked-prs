@@ -5,7 +5,7 @@ import type { ButtonAction } from './buttons'
 import { createClosingView } from './closing-view'
 import { createListView } from './list-view'
 import { WAITING, type Notice, type Page, type Pill, type Row, type Slot } from './page'
-import { copyOf, fill, fillPill, find, isCalm, QUICK, setData, setOpen, still } from './parts'
+import { copyOf, fill, fillPill, fillState, find, isCalm, QUICK, setData, setOpen, still } from './parts'
 import type { ClosingStep, Result, Step } from './result'
 import type { OwnerStep } from './owner'
 import type { Repair } from './repairs'
@@ -40,7 +40,9 @@ const PUT_AWAY: Step = { does: 'dismiss' }
 /** How many rows stand in for a stack that hasn't been read. */
 const STAND_INS = 3
 
-export function createView(handlers: Handlers) {
+/** `updateRoom` is what Update keeps room for until its base is known. */
+export function createView(handlers: Handlers, updateRoom: string) {
+  setData(find<HTMLElement>('[data-action="update"] .label'), 'widest', updateRoom)
   const title = find<HTMLElement>('#title')
   const subtitle = find<HTMLElement>('#subtitle')
   const refresh = find<HTMLButtonElement>('#refresh')
@@ -73,6 +75,10 @@ export function createView(handlers: Handlers) {
   let isWaiting = true
   let waitingSince = performance.now()
   let shownResult: Result | null = null
+  /** The last one is still sliding away. */
+  let isLeaving = false
+  /** The result had the focus, so its next words or Refresh get it. */
+  let hadFocus = false
 
   refresh.onclick = handlers.refresh
   home.onclick = handlers.showList
@@ -87,7 +93,7 @@ export function createView(handlers: Handlers) {
   }
   find<HTMLElement>('#top').onclick = (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>('button[data-action]')
-    if (button && button.ariaDisabled !== 'true') handlers.act(button.dataset.action as ButtonAction)
+    if (button && (button.ariaDisabled !== 'true' || 'canAsk' in button.dataset)) handlers.act(button.dataset.action as ButtonAction)
   }
   owner.onclick = (event) => {
     const button = (event.target as Element).closest('button')
@@ -226,22 +232,39 @@ export function createView(handlers: Handlers) {
   /** Each button has a place, and what's in it can change: Close out takes over Update's. */
   function drawActions(places: HTMLElement, buttons: Page['buttons']): void {
     places.classList.toggle('is-off', buttons === null)
-    for (const [i, element] of (Array.from(places.children) as HTMLElement[]).entries()) {
+    for (const [i, element] of Array.from(places.querySelectorAll('button')).entries()) {
       const button = buttons === WAITING ? undefined : buttons?.[i]
       if (button) setData(element, 'action', button.action)
       // Like Refresh, it's never truly disabled: the one that was pressed keeps the focus while it runs.
       element.ariaDisabled = button && !button.blocked ? null : 'true'
       element.classList.toggle('is-running', button?.isRunning ?? false)
       element.title = button?.blocked ?? ''
-      if (button) find('span', element).textContent = button.text
+      if (!button) continue
+      element.toggleAttribute('data-can-ask', !!button.canAsk)
+      element.classList.toggle('is-next', button.isNext)
+      const label = find<HTMLElement>('.label', element)
+      if (button.widest) setData(label, 'widest', button.widest)
+      find('span', label).textContent = button.text
     }
   }
 
+  /** Other news slides in once the last has slid away, since it's rarely as tall. */
   function drawResult(next: Result | null): void {
     if (next === shownResult) return
-    // One that's leaving keeps its words while it slides away.
-    const hadFocus = result.contains(document.activeElement)
+    hadFocus ||= result.contains(document.activeElement)
+    const isOther = !!shownResult && !!next && (isLeaving || shownResult.title !== next.title)
     shownResult = next
+    if (!isOther || isCalm()) return putResult(next)
+    // Once it's gone, whatever is the news by then comes in.
+    if (isLeaving) return
+    isLeaving = true
+    result.inert = true
+    void Promise.allSettled(result.getAnimations().map((slide) => slide.finished)).then(() => isLeaving && putResult(shownResult))
+  }
+
+  function putResult(next: Result | null): void {
+    isLeaving = false
+    // One that's leaving keeps its words while it slides away.
     result.inert = next === null
     if (next) {
       setData(result, 'tone', next.tone)
@@ -257,6 +280,7 @@ export function createView(handlers: Handlers) {
       )
       if (hadFocus) find<HTMLElement>('button', result).focus()
     } else if (hadFocus) refresh.focus()
+    hadFocus = false
     // Room to scroll the last branches out from under it.
     document.body.style.paddingBottom = next ? `${result.offsetHeight + 24}px` : ''
   }
@@ -267,7 +291,7 @@ export function createView(handlers: Handlers) {
     find<HTMLButtonElement>('button', notice).hidden = !canRetry
   }
 
-  /** Another stack takes over the rows by position. The base's is laid out its own way, so it's never one of them. */
+  /** Another stack takes over the rows by position. The base's stays the base's, so it's never one of them. */
   function takeOver(before: HTMLElement[], key: string, i: number): HTMLElement | undefined {
     const row = before[i]
     if (!row || row.classList.contains('is-base') !== key.startsWith('default:')) return
@@ -307,7 +331,7 @@ export function createView(handlers: Handlers) {
     fill(find('.number', element), row.number)
     fill(find('.title', element), row.title)
     fill(find('.detail', element), row.detail)
-    fillPill(find('.state', element), row.state)
+    fillState(find('.state', element), row.state, find('.detail', element))
     drawLink(find('.pr', element), row.pr)
     drawLink(find('.ci', element), row.ci)
     drawMore(find('.more dl', element), row.more)
@@ -340,10 +364,13 @@ export function createView(handlers: Handlers) {
 
   function drawMore(list: HTMLElement, more: Row['more']): void {
     while (list.children.length > more.length * 2) list.lastElementChild!.remove()
-    more.forEach(({ term, text }, i) => {
+    more.forEach(({ term, text, isLong = false }, i) => {
       if (!list.children[i * 2]) list.append(document.createElement('dt'), document.createElement('dd'))
-      fill(list.children[i * 2] as HTMLElement, term)
-      fill(list.children[i * 2 + 1] as HTMLElement, text)
+      const [name, value] = [list.children[i * 2], list.children[i * 2 + 1]] as HTMLElement[]
+      fill(name, term)
+      fill(value, text)
+      value.classList.toggle('is-long', isLong)
+      value.title = text === WAITING ? '' : (text ?? '')
     })
   }
 
