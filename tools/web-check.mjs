@@ -304,7 +304,8 @@ const CASES = {
         await sleep(100)
         await p.expect(`${ROWS_OF_BUTTONS} === '${before}'`, `Updating… to keep the rows in ${width} px`)
         await p.settle()
-        await p.expect(`watched.shift === 0 && !Object.keys(watched.moved).length`, `nothing to move in ${width} px, with ${twists}`)
+        const { shift, shifted, moved } = await p.js('watched')
+        if (shift || Object.keys(moved).length) throw new Error(`In ${width} px with ${twists}: ${JSON.stringify({ moved, shifted })}`)
       }
     }
   },

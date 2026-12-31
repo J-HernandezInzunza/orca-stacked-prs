@@ -31,7 +31,8 @@
         <button id="why" type="button" aria-expanded="false" aria-controls="reason">Why?</button>
       </div>
       <div id="reason" class="fold"><p></p></div>
-      <div id="actions" class="actions" role="group" aria-label="Stack actions">
+      <!-- Shown by the script, which knows how much room Update needs. -->
+      <div id="actions" class="actions is-off" role="group" aria-label="Stack actions">
         <button type="button" data-action="update"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="for-update" d="M12 3v12M7 10l5 5 5-5M4 20h16" /><path class="for-close-out" d="m5 13 4 4L19 7" /></svg><span class="label" data-widest="Update from develop"><span>Update</span></span></button>
         <div class="pair">
           <button type="button" data-action="restack"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4-9 5 9 5 9-5zM3 14.5l9 5 9-5" /></svg><span class="label"><span>Restack</span></span></button>
