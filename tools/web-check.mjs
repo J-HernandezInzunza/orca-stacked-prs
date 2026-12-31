@@ -119,6 +119,8 @@ const BUTTONS_FIT = `[...document.querySelectorAll('#actions button')].every((bu
   const { top, height } = button.getBoundingClientRect()
   return words.scrollWidth <= words.clientWidth + 1 && words.scrollHeight <= words.clientHeight + 1 && height >= 34 && (!icon || Math.abs(icon.top + icon.height / 2 - top - height / 2) < 0.6)
 })`
+/** Runs in the page: where each button is. */
+const ROWS_OF_BUTTONS = `[...document.querySelectorAll('#actions button')].map((button) => { const { left, top, width } = button.getBoundingClientRect(); return [left, top, width].map(Math.round).join(' ') }).join(', ')`
 const MISFITS = `[...document.querySelectorAll('.links .pill, .repos .pill')].filter((text) => text.scrollWidth > text.clientWidth + 1).map((text) => text.textContent + ' ' + text.scrollWidth + '>' + text.clientWidth).join(', ')`
 const FINISHED = 'stack=APP-38'
 /** Runs in the page: how each row of the close-out page stands. */
@@ -287,6 +289,24 @@ const CASES = {
     await p.restart()
     await p.press('update')
     await p.settle()
+  },
+  'Widths where Update goes from its own row to a shared one': async (p) => {
+    for (const width of [500, 560, 620, 700]) {
+      for (const twists of ['base-moved', 'base-moved,long-base']) {
+        // The first time ever, a long name is news: it can take a row of its own when it comes in. After that it's remembered.
+        for (const isReopened of [false, true]) {
+          await p.open(`${STACK}&twists=${twists}`, { width, isReopened })
+          await p.settle()
+        }
+        await p.expect(BUTTONS_FIT, `the buttons to fit in ${width} px, with ${twists}`)
+        const before = await p.js(ROWS_OF_BUTTONS)
+        await p.press('update')
+        await sleep(100)
+        await p.expect(`${ROWS_OF_BUTTONS} === '${before}'`, `Updating… to keep the rows in ${width} px`)
+        await p.settle()
+        await p.expect(`watched.shift === 0 && !Object.keys(watched.moved).length`, `nothing to move in ${width} px, with ${twists}`)
+      }
+    }
   },
   'A conflict, handed to Claude Code': async (p) => {
     const says = (title) => until(() => p.js(`!document.querySelector('#result').inert && document.querySelector('#result h2').textContent === '${title}'`), title).then(() => sleep(300))
