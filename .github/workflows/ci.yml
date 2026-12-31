@@ -56,8 +56,22 @@ jobs:
       - run: npm test
       - run: npm run check
 
-  # The web panel in Chrome, on made-up stacks: nothing may change place by itself. No Orca needed. The
-  # pictures and the recording it takes are the run's `web-panel` download.
+  # The web panel in Chrome, on made-up stacks: nothing may change place by itself. No Orca needed.
+  web-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - run: npm run web:check -- --part ${{ matrix.part }}/4
+
+  # What it looks like: the pictures and the recording are the run's `web-panel` download.
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 10

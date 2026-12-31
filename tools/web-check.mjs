@@ -2,7 +2,8 @@
 // at three sidebar widths, and watches every frame. A case fails if anything on screen changes place by itself.
 //
 //   npm run web:check                    # prints a table, and fails if something moved
-//   npm run web:check -- --shots <dir>   # also takes pictures of the main states
+//   npm run web:check -- --part 1/4      # plays a quarter of it: CI runs the quarters side by side
+//   npm run web:check -- --shots <dir>   # takes pictures of the main states instead
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openPanel, sleep, until, withChrome } from './chrome.mjs'
@@ -610,47 +611,57 @@ async function takeShots(tab, p, width, dir) {
   }
 }
 
-const shotsAt = process.argv.indexOf('--shots')
+const option = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null)
+const shots = option('--shots')
+const [part, parts] = (option('--part') ?? '1/1').split('/').map(Number)
+const mine = (all) => all.filter((_, i) => i % parts === part - 1)
 const { url, stop } = await serve()
 let failures = 0
+
+/** Plays this part's cases in one width. What each comes to: '0', or what went wrong. */
+async function playCases(tab, p) {
+  const found = {}
+  for (const [name, play] of mine(Object.entries(CASES))) {
+    try {
+      await play(p)
+      const { shift, shifted, moved, resized } = await p.js('watched')
+      const changes = Object.entries(moved).map(([what, px]) => `${what} ${px}px`)
+      if (changes.length) changes.push(...Object.entries(resized).map(([what, change]) => `${what} went from ${change}px`))
+      // Chrome's own word on what shifted, for what the parts above don't cover.
+      if (shift && !changes.length) changes.push(...new Set(shifted))
+      found[name] = shift || changes.length ? `${shift.toFixed(4)} (${changes.join(', ')})` : '0'
+    } catch (error) {
+      found[name] = error.message
+    }
+    if (found[name] !== '0') failures++
+  }
+  for (const [name, query, change] of mine(LANDINGS)) {
+    try {
+      found[name] = `${await landing(p, tab, query, change)}px a frame`
+    } catch (error) {
+      failures++
+      found[name] = error.message
+    }
+  }
+  return found
+}
+
 const results = await Promise.all(
   WIDTHS.map((width) =>
     withChrome(async (tab) => {
       await tab.send('Page.enable')
       await tab.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${watch})()` })
       const p = player(tab, url, width)
-      const found = {}
-      for (const [name, play] of Object.entries(CASES)) {
-        try {
-          await play(p)
-          const { shift, shifted, moved, resized } = await p.js('watched')
-          const parts = Object.entries(moved).map(([part, px]) => `${part} ${px}px`)
-          if (parts.length) parts.push(...Object.entries(resized).map(([part, change]) => `${part} went from ${change}px`))
-          // Chrome's own word on what shifted, for what the parts above don't cover.
-          if (shift && !parts.length) parts.push(...new Set(shifted))
-          found[name] = shift || parts.length ? `${shift.toFixed(4)} (${parts.join(', ')})` : '0'
-        } catch (error) {
-          found[name] = error.message
-        }
-        if (found[name] !== '0') failures++
-      }
-      for (const [name, query, change] of LANDINGS) {
-        try {
-          found[name] = `${await landing(p, tab, query, change)}px a frame`
-        } catch (error) {
-          failures++
-          found[name] = error.message
-        }
-      }
-      if (shotsAt > 0) await takeShots(tab, p, width, process.argv[shotsAt + 1])
-      return found
+      return shots ? takeShots(tab, p, width, shots) : playCases(tab, p)
     })
   )
 )
 stop()
 
-console.log(`\nLayout shift, by the panel's width\n\n| | ${WIDTHS.map((width) => `${width} px`).join(' | ')} |\n|---|${'---|'.repeat(WIDTHS.length)}`)
-for (const name of Object.keys(results[0])) console.log(`| ${name} | ${results.map((found) => found[name]).join(' | ')} |`)
+if (!shots) {
+  console.log(`\nLayout shift, by the panel's width\n\n| | ${WIDTHS.map((width) => `${width} px`).join(' | ')} |\n|---|${'---|'.repeat(WIDTHS.length)}`)
+  for (const name of Object.keys(results[0])) console.log(`| ${name} | ${results.map((found) => found[name]).join(' | ')} |`)
+}
 if (failures) {
   console.error(`\n${failures} went wrong.`)
   process.exitCode = 1
