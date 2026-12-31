@@ -5,7 +5,7 @@ import type { ButtonAction } from './buttons'
 import { createClosingView } from './closing-view'
 import { createListView } from './list-view'
 import { WAITING, type Notice, type Page, type Pill, type Row, type Slot } from './page'
-import { copyOf, fill, fillPill, find, isCalm, QUICK, setData, setOpen, still } from './parts'
+import { copyOf, fill, fillPill, fillState, find, isCalm, QUICK, setData, setOpen, still } from './parts'
 import type { ClosingStep, Result, Step } from './result'
 import type { OwnerStep } from './owner'
 import type { Repair } from './repairs'
@@ -331,7 +331,7 @@ export function createView(handlers: Handlers, updateRoom: string) {
     fill(find('.number', element), row.number)
     fill(find('.title', element), row.title)
     fill(find('.detail', element), row.detail)
-    fillPill(find('.state', element), row.state)
+    fillState(find('.state', element), row.state, find('.detail', element))
     drawLink(find('.pr', element), row.pr)
     drawLink(find('.ci', element), row.ci)
     drawMore(find('.more dl', element), row.more)
@@ -364,10 +364,13 @@ export function createView(handlers: Handlers, updateRoom: string) {
 
   function drawMore(list: HTMLElement, more: Row['more']): void {
     while (list.children.length > more.length * 2) list.lastElementChild!.remove()
-    more.forEach(({ term, text }, i) => {
+    more.forEach(({ term, text, isLong = false }, i) => {
       if (!list.children[i * 2]) list.append(document.createElement('dt'), document.createElement('dd'))
-      fill(list.children[i * 2] as HTMLElement, term)
-      fill(list.children[i * 2 + 1] as HTMLElement, text)
+      const [name, value] = [list.children[i * 2], list.children[i * 2 + 1]] as HTMLElement[]
+      fill(name, term)
+      fill(value, text)
+      value.classList.toggle('is-long', isLong)
+      value.title = text === WAITING ? '' : (text ?? '')
     })
   }
 

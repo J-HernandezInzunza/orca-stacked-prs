@@ -53,6 +53,19 @@ test('a branch says its worst state, and its number is kept apart from its name'
   assert.equal(top.title, 'APP-51_3')
 })
 
+test('an opened branch says which commit it sits on, and its own last one', () => {
+  const commits = { commit: '5be1d07 Drop the old tables', sitsOn: '3f2a1c9' }
+  const linesWith = (changes: Partial<Stack['entries'][number]>) => {
+    const entries = stack.entries.map((entry) => ({ ...entry, ...changes }))
+    return Object.fromEntries(rows({ view: { ...stack, entries } })[0].more.map(({ term, text }) => [term, text]))
+  }
+  const { 'Sits on': place, 'Last commit': last } = linesWith({ ...commits, behind: 0 })
+  assert.deepEqual([place, last], ['APP-51_2 at 3f2a1c9', '5be1d07 Drop the old tables'])
+  assert.equal(linesWith({ ...commits, behind: 1 })['Sits on'], 'APP-51_2 at 3f2a1c9, not its latest')
+  const kept = linesWith({ behind: 1 })
+  assert.deepEqual([kept['Sits on'], 'Last commit' in kept], ['APP-51_2', false], 'a stack kept from before has none')
+})
+
 test("PRs that can't be read free their places, and the status says why", () => {
   const failed = { prs: null, problems: { prs: { reason: 'failed' as const, host: 'GitHub' as const, message: 'no network' } } }
   assert.equal(text(rows(failed)[0].pr), 'PR not read')

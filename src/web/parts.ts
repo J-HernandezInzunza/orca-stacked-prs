@@ -41,6 +41,21 @@ export function fillPill(element: HTMLElement, pill: Slot<Pill>): void {
   setData(element, 'tone', pill === WAITING ? 'neutral' : (pill?.tone ?? 'neutral'))
 }
 
+/** A state grows or shrinks to its new words, and what's beside it goes along: they move as one. */
+export function fillState(state: HTMLElement, pill: Slot<Pill>, beside: HTMLElement): void {
+  const widthOf = () => state.getBoundingClientRect().width
+  const [before, words] = [widthOf(), state.textContent]
+  fillPill(state, pill)
+  if (state.textContent === words) return
+  for (const glide of [state, beside].flatMap((part) => part.getAnimations()).filter(({ id }) => id === 'glide')) glide.cancel()
+  const after = widthOf()
+  if (!before || !after || before === after || isCalm()) return
+  const glide = { id: 'glide', duration: 200, easing: 'ease-out' }
+  // The margin makes up for the width, so only `beside` is on the move, and nothing is laid out anew around them.
+  state.animate([{ width: `${before}px`, marginRight: `${after - before}px`, textOverflow: 'clip' }, { width: `${after}px`, marginRight: '0px', textOverflow: 'clip' }], glide)
+  beside.animate([{ translate: `${before - after}px 0` }, { translate: '0 0' }], glide)
+}
+
 export function setOpen(fold: HTMLElement, button: HTMLButtonElement, isOpen: boolean): void {
   fold.classList.toggle('is-open', isOpen)
   if (button.ariaExpanded !== String(isOpen)) button.ariaExpanded = String(isOpen)

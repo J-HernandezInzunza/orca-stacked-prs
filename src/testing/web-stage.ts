@@ -183,6 +183,18 @@ const LONG = 'APP-51-move-checkout-to-the-new-tax-service'
 /** The machine knows a renamed stack by its own name. */
 const asked = (input: unknown) => JSON.parse(JSON.stringify(input ?? null).replaceAll(LONG, 'APP-51'))
 
+const idOf = (words: string) => [...words].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 7).toString(16).padStart(8, '0').slice(0, 7)
+
+/** Made-up ids that act like git's: a branch's changes with the commit it sits on, and so do those above it. */
+function addCommits(entries: { branch: string; parent: string; behind: number; commit?: string; sitsOn?: string }[]): void {
+  const ids = new Map<string, string>()
+  for (const [i, entry] of entries.entries()) {
+    entry.sitsOn = entry.behind ? idOf(`${entry.parent} before`) : (ids.get(entry.parent) ?? idOf(entry.parent))
+    ids.set(entry.branch, idOf(entry.branch + entry.sitsOn))
+    entry.commit = `${ids.get(entry.branch)} ${['Read rates from the tax service', 'Show the tax on each line of the cart', 'Drop the old tax tables'][i % 3]}`
+  }
+}
+
 // The answers are plain JSON from the showcase, so the twists are done to that.
 function twisted(name: Request, answer: any): unknown {
   const { twists } = stage
@@ -206,6 +218,7 @@ function twisted(name: Request, answer: any): unknown {
       answer.entries.shift()
       Object.assign(answer.entries[0], { parent: answer.defaultBranch, parentReason: 'default' })
     }
+    addCommits(answer.entries)
   }
   if (name === 'stacks.status' && twists.has('APP-57-merged') && answer.host === 'Bitbucket') Object.assign(answer, { merged: 2, open: 0, none: 0 })
   if (name === 'prs.get' && answer.kind === 'ok') {

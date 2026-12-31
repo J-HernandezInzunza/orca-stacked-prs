@@ -145,9 +145,10 @@ main { margin-top: 6px; }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .number { flex: none; }
 .number:empty { display: none; }
-/* The state has a column, so the detail beside it doesn't move when the state comes in. */
-.about { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 8px; align-items: center; min-width: 0; }
-.state { justify-self: start; }
+/* What's beside the state follows its width, and glides along when that changes: see fillState. */
+.about { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.state { flex: none; }
+.state:empty:not(.is-pending) { display: none; }
 .detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--neutral); font-size: 12px; }
 .links { display: grid; grid-template-rows: var(--row-line) var(--row-line); gap: 4px; padding: 5px 8px 6px 0; }
 .links .pill { text-align: center; }
@@ -165,8 +166,9 @@ main { margin-top: 6px; }
 .more { grid-column: 1 / -1; }
 .more dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; padding: 4px 10px 10px calc(var(--dot-at) + var(--dot) + 9px); font-size: 12px; line-height: 18px; }
 .more dt { color: var(--neutral); }
-.more dd { overflow-wrap: anywhere; }
-.more dd:last-child { min-height: 36px; }
+/* One line each, so news about an open branch moves nothing. The whole of it is in the tooltip. */
+.more dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.more dd.is-long { overflow-wrap: anywhere; white-space: normal; }
 
 /* The list of every stack: the same cards, one for each stack, so none of them are joined. */
 #stacks .row { --place: var(--link); }
@@ -282,6 +284,8 @@ pre { margin-top: 4px; padding: 8px 10px; overflow-x: auto; border: 1px solid va
   .card { grid-template-columns: minmax(0, 1fr); }
   .open { padding-bottom: 2px; }
   .is-base .open { padding-bottom: 6px; }
+  .more dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .more dd { margin-bottom: 4px; }
   .links .pill { padding: 0 2px; }
   .repos button { grid-template-columns: minmax(0, 1fr) 72px; }
   /* The repo's own page has the rest. */

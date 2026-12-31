@@ -60,6 +60,31 @@ test('given a key, reads that stack wherever HEAD is; current is the stack branc
   assert.equal((await byKey()).current, null, 'detached')
 })
 
+test('each branch has its latest commit, and the one it sits on', async () => {
+  f = makeFixture()
+  makeStack(f, 'PROJ-1', 2)
+  const short = (ref: string) => f.git('rev-parse', '--short=7', ref)
+  const first = await entry('PROJ-1_1')
+  assert.equal(first.commit, `${short('PROJ-1_1')} ${f.git('log', '-1', '--format=%s', 'PROJ-1_1')}`)
+  assert.equal(first.sitsOn, short('refs/remotes/origin/develop'))
+  assert.equal((await entry('PROJ-1_2')).sitsOn, short('PROJ-1_1'))
+})
+
+test('it still sits on the same commit when its parent moves ahead or is rewritten', async () => {
+  f = makeFixture()
+  makeStack(f, 'PROJ-1', 2)
+  const before = f.git('rev-parse', '--short=7', 'PROJ-1_1')
+  f.git('checkout', '-q', 'PROJ-1_1')
+  f.commit('review-fix')
+  assert.equal((await entry('PROJ-1_2')).sitsOn, before, 'the parent moved ahead')
+  f.git('reset', '-q', '--hard', 'HEAD~1')
+  writeFileSync(join(f.repo, 'more.txt'), 'more')
+  f.git('add', '-A')
+  f.git('commit', '-q', '--amend', '--no-edit')
+  assert.notEqual(f.git('rev-parse', '--short=7', 'PROJ-1_1'), before)
+  assert.equal((await entry('PROJ-1_2')).sitsOn, before, 'the parent was amended')
+})
+
 test('ahead and behind are counted against the parent', async () => {
   f = makeFixture()
   makeStack(f, 'PROJ-1', 2)

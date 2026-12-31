@@ -40,7 +40,7 @@ export type Row = {
   pr: Slot<Pill>
   ci: Slot<Pill>
   /** What opening the row adds, as a term and its text. */
-  more: { term: string; text: Slot<string> }[]
+  more: { term: string; text: Slot<string>; isLong?: boolean }[]
 }
 export type Status = {
   tone: 'neutral' | 'warning' | 'danger'
@@ -155,14 +155,20 @@ function rowsOf(stack: Stack, loaded: Loaded, now: number, progress: Activity['p
       ...linksOf(row, isWaiting, prs !== null, hasHost),
       more: [
         { term: 'State', text: row.badges.length ? row.badges.map(inFull).join(', ') : WAITING },
-        { term: 'Sits on', text: entry.parent ?? 'Unknown: the branch below is gone' },
-        ...(entry.originOnly.length ? [{ term: 'Only on origin', text: entry.originOnly.join(', ') }] : []),
-        ...(entry.worktree ? [{ term: 'Checked out in', text: entry.worktree }] : []),
-        // Last, since it keeps two lines for a title that may only need one.
+        { term: 'Sits on', text: placeOf(entry) },
+        ...(entry.commit ? [{ term: 'Last commit', text: entry.commit }] : []),
+        ...(entry.originOnly.length ? [{ term: 'Only on origin', text: entry.originOnly.join(', '), isLong: true }] : []),
+        ...(entry.worktree ? [{ term: 'Checked out in', text: entry.worktree, isLong: true }] : []),
         { term: 'PR', text: isWaiting ? WAITING : prTitle(pr, prs !== null) }
       ]
     }
   })
+}
+
+/** The commit it's built on, which isn't its parent's latest once that has moved on. */
+function placeOf({ parent, sitsOn, behind }: Stack['entries'][number]): string {
+  if (!parent) return 'Unknown: the branch below is gone'
+  return sitsOn ? `${parent} at ${sitsOn}${behind ? ', not its latest' : ''}` : parent
 }
 
 /** Short enough for the state's place: the base by name if that fits, and a branch by its number. */

@@ -16,13 +16,15 @@ const SLOW = 'wait=1200,2500,2500'
 /**
  * Runs in the page: Chrome's own layout-shift score, and every part that isn't where it was a frame ago. A card standing
  * aside slides on purpose, so that's kept apart, by branch: its steps, and what's in the card is measured from the card.
+ * So are the steps in which a state grows or shrinks to new words.
  */
 function watch() {
   const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, #accounts h2, #accounts input, #accounts label, #accounts button, #owner, #owner h2, #owner button, #repairs button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
   const places = new WeakMap()
-  const watched = { shift: 0, shifted: [], moved: {}, slides: {}, resized: {}, biggestStep: 0, animations: 0 }
+  const watched = { shift: 0, shifted: [], moved: {}, slides: {}, glides: {}, resized: {}, biggestStep: 0, animations: 0 }
   const heights = new WeakMap()
   const asides = new Map()
+  const states = new Map()
   window.watched = watched
   new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
@@ -41,6 +43,10 @@ function watch() {
       const step = aside - (asides.get(key) ?? aside)
       asides.set(key, aside)
       if (step) (watched.slides[key] ??= []).push(Math.round(step * 10) / 10)
+      const { width } = card.querySelector('.state').getBoundingClientRect()
+      const change = width - (states.get(key) ?? width)
+      states.set(key, width)
+      if (change) (watched.glides[key] ??= []).push(Math.round(change * 10) / 10)
     }
     // Why something under it moved.
     for (const part of document.querySelectorAll('.row, #owner > *')) {
@@ -57,7 +63,9 @@ function watch() {
       const { left, top } = part.getBoundingClientRect()
       const card = part.closest('.card')
       const aside = card ? parseFloat(getComputedStyle(card).translate) || 0 : 0
-      const place = { left: left - aside, top: part.closest('#top') ? top : top + scrollY }
+      // What's beside a state is measured from it: the two may only move as one.
+      const state = part.matches('#stack .detail') ? part.previousElementSibling.getBoundingClientRect().right : 0
+      const place = { left: left - (state || aside), top: part.closest('#top') ? top : top + scrollY }
       const before = places.get(part)
       places.set(part, place)
       if (!before) continue
@@ -91,13 +99,18 @@ function player(tab, url, width) {
     /** Presses one of the stack's buttons, from the keyboard's focus. */
     press: (action) => js(`{ const button = document.querySelector('[data-action="${action}"]'); button.focus(); button.click() }`),
     /** From here on only: what came before was someone else's case. */
-    restart: () => js('Object.assign(watched, { shift: 0, shifted: [], moved: {}, slides: {}, resized: {}, biggestStep: 0, animations: 0 })'),
+    restart: () => js('Object.assign(watched, { shift: 0, shifted: [], moved: {}, slides: {}, glides: {}, resized: {}, biggestStep: 0, animations: 0 })'),
     /** Only this branch's card slid, all one way, in small steps. */
     async expectSlide(branch, way) {
       const slides = await js('watched.slides')
       const steps = slides[branch] ?? []
       const isSmooth = steps.length >= 4 && steps.every((step) => step * way >= 0 && Math.abs(step) <= 8)
       if (Object.keys(slides).join() !== branch || !isSmooth) throw new Error(`Expected only ${branch} to slide: ${JSON.stringify(slides)}`)
+    },
+    /** This branch's state took its new width in small steps. */
+    async expectGlide(branch) {
+      const steps = (await js('watched.glides'))[branch] ?? []
+      if (steps.length < 4 || steps.some((step) => Math.abs(step) > 16)) throw new Error(`Expected the state of ${branch} to glide: ${JSON.stringify(steps)}`)
     },
     async expect(code, what) {
       if (!(await js(code))) throw new Error(`Expected ${what}`)
@@ -119,11 +132,13 @@ const BUTTONS_FIT = `[...document.querySelectorAll('#actions button')].every((bu
   const { top, height } = button.getBoundingClientRect()
   return words.scrollWidth <= words.clientWidth + 1 && words.scrollHeight <= words.clientHeight + 1 && height >= 34 && (!icon || Math.abs(icon.top + icon.height / 2 - top - height / 2) < 0.6)
 })`
-/** Runs in the page: on every card, the dot, the name, the state and what's beside it start at the same places, and are as far down. */
+/** Runs in the page: on every card, the dot, the name and the state are at the same places, and what's beside the state is right after it. */
 const IN_LINE = `(() => {
   const places = [...document.querySelectorAll('#stack > .row:not(.is-off) .card')].map((card) => {
     const from = card.getBoundingClientRect()
-    return ['.dot', '.name', '.state', '.detail'].map((part) => { const { left, top } = card.querySelector(part).getBoundingClientRect(); return [left - from.left, top - from.top].map(Math.round) }).join(' ')
+    const [dot, name, state, detail] = ['.dot', '.name', '.state', '.detail'].map((part) => card.querySelector(part).getBoundingClientRect())
+    const starts = [dot, name, state].map(({ left, top }) => [left - from.left, top - from.top].map(Math.round))
+    return [...starts, Math.round(detail.left - state.right), Math.round(detail.top - from.top)].join(' ')
   })
   return places.length > 1 && new Set(places).size === 1
 })()`
@@ -280,15 +295,32 @@ const CASES = {
     await p.expect(`document.querySelector('#result .choices').textContent === 'Update from develop'`, 'Update to be what follows a Restack')
     await p.expect(`${push}.ariaDisabled === 'true' && ${push}.title === 'APP-51_1 is 1 commit behind develop. Update first.'`, 'Push to wait, and to say why')
     await isNext('update')
+    await p.expect(IN_LINE, 'what is beside each state to be right after it')
     await p.press('push')
     await sleep(600)
     await p.expect(`[...document.querySelectorAll('#result .choices button')].some((button) => button.textContent === 'Push anyway')`, 'a way to push anyway')
+    await p.restart()
     await p.press('update')
     await p.settle()
+    await p.expectGlide('APP-51_1')
     await isNext('push')
     await p.press('push')
     await p.settle()
     await p.expect(`details.size === 1`, "what's beside the states to stay the same all along")
+  },
+  'A Restack with the branch open': async (p) => {
+    const line = (term) => p.js(`[...document.querySelectorAll('.more.is-open dt')].find((dt) => dt.textContent === '${term}').nextElementSibling.textContent`)
+    await p.open(STACK)
+    await p.settle()
+    await p.js(`document.querySelector('.open').click()`)
+    await sleep(400)
+    const [place, commit] = [await line('Sits on'), await line('Last commit')]
+    if (!/^APP-51_2 at [0-9a-f]{7}, not its latest$/.test(place)) throw new Error(`It sits on ${place}`)
+    await p.expect(`(() => { const list = document.querySelector('.more.is-open dl'); return list.getBoundingClientRect().bottom - list.lastElementChild.getBoundingClientRect().bottom <= 14 })()`, 'nothing empty under the last line')
+    await p.restart()
+    await p.press('restack')
+    await p.settle()
+    if (!/^APP-51_2 at [0-9a-f]{7}$/.test(await line('Sits on')) || (await line('Last commit')) === commit) throw new Error('Expected the new commits, in place')
   },
   'A base with a long name': async (p) => {
     await p.open(`${STACK}&twists=long-base&${SLOW}`, { isReopened: true })
