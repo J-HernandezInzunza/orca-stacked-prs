@@ -8,6 +8,7 @@ import { WAITING, type Notice, type Page, type Pill, type Row, type Slot } from 
 import { copyOf, fill, fillPill, find, isCalm, QUICK, setData, setOpen, still } from './parts'
 import type { ClosingStep, Result, Step } from './result'
 import type { OwnerStep } from './owner'
+import type { Repair } from './repairs'
 import { arrowKeys, createRows } from './rows'
 
 export type Handlers = {
@@ -55,6 +56,9 @@ export function createView(handlers: Handlers) {
   const stack = find<HTMLOListElement>('#stack')
   const notice = find<HTMLElement>('#notice')
   const owner = find<HTMLElement>('#owner')
+  const repairList = find<HTMLElement>('#repairs')
+  const repairs = createRows(repairList, { leaving: find('#repairs-leaving'), make: () => copyOf('#repair'), focus: (row) => (row?.querySelector('button') ?? refresh).focus() })
+  let shownRepairs: Repair[] = []
   const result = find<HTMLElement>('#result')
   const list = createListView({ open: handlers.openStack, showOlder: handlers.showOlder })
   const accounts = createAccountsView(handlers)
@@ -88,6 +92,11 @@ export function createView(handlers: Handlers) {
   owner.onclick = (event) => {
     const button = (event.target as Element).closest('button')
     if (button) handlers.own(button.dataset.does as OwnerStep)
+  }
+  repairList.onclick = (event) => {
+    const button = (event.target as Element).closest('button')
+    const repair = shownRepairs.find(({ key }) => key === button?.closest<HTMLElement>('.row')?.dataset.key)
+    if (repair && button?.ariaDisabled !== 'true') handlers.choose(repair.choices[Number(button!.dataset.does)].step)
   }
   result.onclick = (event) => {
     const button = (event.target as Element).closest('button')
@@ -132,6 +141,7 @@ export function createView(handlers: Handlers) {
     if (page.closing) closing.draw(page.closing)
     if (page.accounts) accounts.draw(page.accounts)
     drawOwner(page.owner)
+    drawRepairs(page.repairs ?? [])
     if (page.place === 'stack') drawRows(isNotice ? [] : (page.body as Row[] | typeof WAITING), page.title !== shown || isWaiting)
     if (isNotice) drawNotice(page.body as Notice)
     // Its button goes with it, so whoever pressed that lands on the first branch.
@@ -185,14 +195,29 @@ export function createView(handlers: Handlers) {
   /** At the page's end, so nothing makes way when it's drawn. Its buttons keep their places, and so the focus. */
   function drawOwner(next: Page['owner']): void {
     owner.hidden = !next
-    if (!next) return
-    fill(find('h2', owner), next.title)
-    fill(find('p', owner), next.text)
-    for (const [i, button] of Array.from(owner.querySelectorAll('button')).entries()) {
-      const choice = next.choices[i]
+    if (next) drawPart(owner, next, (choice) => choice.does)
+  }
+
+  function drawRepairs(next: Repair[]): void {
+    repairs.arrange(next.map(({ key }) => key))
+    shownRepairs = next
+    for (const [i, row] of repairs.shown().entries()) {
+      drawPart(row, next[i], (_, at) => String(at))
+      for (const [at, button] of Array.from(row.querySelectorAll('button')).entries()) {
+        button.classList.toggle('is-running', !!next[i].choices[at]?.isRunning)
+        button.ariaDisabled = next[i].choices[at]?.isBlocked ? 'true' : null
+      }
+    }
+  }
+
+  function drawPart<C extends { label: string; isRisky?: boolean }>(part: HTMLElement, { title, text, choices }: { title: string; text: string; choices: C[] }, nameOf: (choice: C, i: number) => string): void {
+    fill(find('h2', part), title)
+    fill(find('p', part), text)
+    for (const [i, button] of Array.from(part.querySelectorAll('button')).entries()) {
+      const choice = choices[i]
       button.hidden = !choice
       if (!choice) continue
-      setData(button, 'does', choice.does)
+      setData(button, 'does', nameOf(choice, i))
       button.classList.toggle('is-risky', !!choice.isRisky)
       fill(button, choice.label)
     }

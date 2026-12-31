@@ -17,7 +17,7 @@ const SLOW = 'wait=1200,2500,2500'
  * aside slides on purpose, so that's kept apart, by branch: its steps, and what's in the card is measured from the card.
  */
 function watch() {
-  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, #accounts h2, #accounts input, #accounts label, #accounts button, #owner, #owner h2, #owner button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
+  const PARTS = '#title, #subtitle, #refresh, #status-text, #why, .actions button, #closing-summary, .mark, .why, .tick, .press, #accounts h2, #accounts input, #accounts label, #accounts button, #owner, #owner h2, #owner button, #repairs button, .row, .name, .number, .title, .state, .detail, .pr, .ci, .text, .repo, #list .pill'
   const places = new WeakMap()
   const watched = { shift: 0, shifted: [], moved: {}, slides: {}, resized: {}, biggestStep: 0, animations: 0 }
   const heights = new WeakMap()
@@ -465,6 +465,24 @@ const CASES = {
     await p.settle()
     await p.expect(`${MARKS} === 'done,done,done'`, 'all of it done')
   },
+  "A PR's target, put right": async (p) => {
+    await p.open(`${STACK}&twists=wrong-target,shared&${SLOW}`)
+    await p.settle()
+    await p.expect(`document.querySelector('#repairs h2').textContent === "APP-51_2's PR targets the wrong branch"`, 'what is wrong')
+    await p.js(`document.querySelector('#repairs button').focus(); document.querySelector('#repairs button').click()`)
+    await sleep(150)
+    await p.expect(`document.querySelector('#repairs button').matches('.is-running') && document.querySelectorAll('#actions [aria-disabled]').length === 3`, 'it to run, and the buttons to wait')
+    await p.settle()
+    await p.expect(`document.querySelector('#repairs .row') === null && document.activeElement !== document.body`, 'it to go, and the focus to land somewhere')
+  },
+  'A merge into the branch below, kept': async (p) => {
+    await p.open(`${STACK}&twists=merged-into`)
+    await p.settle()
+    await p.expect(`[...document.querySelectorAll('#repairs button')].every((button) => button.scrollWidth <= button.clientWidth)`, 'the words to fit')
+    await p.js(`document.querySelector('#repairs button').click()`)
+    await p.settle()
+    await p.expect(`document.querySelector('#result h2').textContent === 'Merge kept' && document.querySelector('#repairs .row') === null`, 'it to be done')
+  },
   'Bitbucket connected from the warning, and back': async (p) => {
     await p.open(`${STACK}&twists=signed-out`)
     await p.settle()
@@ -553,6 +571,7 @@ const SHOTS = {
   'all-failed': ['fail=stack.get', (p) => p.settle()],
   'long-names': ['twists=long-names', (p) => p.settle()],
   list: ['stack=none', (p) => p.settle()],
+  repairs: ['twists=merged-into', (p) => p.settle().then(() => p.js('scrollTo(0, 9999)')).then(() => sleep(200))],
   shared: ['twists=shared', (p) => p.settle()],
   accounts: ['twists=signed-out', (p) => p.settle().then(() => p.js(`document.querySelector('#why').click()`)).then(() => p.settle())],
   'accounts-connected': ['stack=none', (p) => p.settle().then(() => p.js(`document.querySelector('#settings').click()`)).then(() => p.settle())],

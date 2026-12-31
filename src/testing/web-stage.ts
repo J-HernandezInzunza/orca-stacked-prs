@@ -5,9 +5,9 @@ import type { DeleteCopy } from '../protocol'
 import type { ProgressEvent } from '../restack'
 import { showcase } from './showcase'
 
-type Request = 'bitbucket.status' | 'bitbucket.connect' | 'bitbucket.disconnect' | 'closeout.check' | 'closeout.complete' | 'closeout.release' | 'closeout.delete' | 'git.mark' | 'stacks.list' | 'stacks.status' | 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
+type Request = 'pr.retarget' | 'bitbucket.status' | 'bitbucket.connect' | 'bitbucket.disconnect' | 'closeout.check' | 'closeout.complete' | 'closeout.release' | 'closeout.delete' | 'git.mark' | 'stacks.list' | 'stacks.status' | 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
 /** What happened to the stack since: it's done to the answers, so git and the PRs agree. */
-type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'theirs' | 'on-the-lowest' | 'APP-57-merged' | 'one-declined' | 'one-kept'
+type Twist = 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'theirs' | 'wrong-target' | 'merged-into' | 'on-the-lowest' | 'APP-57-merged' | 'one-declined' | 'one-kept'
 
 /** Orca's own neutral colors. */
 const THEMES = {
@@ -22,7 +22,7 @@ const stage = {
   /** The focused workspace's stack; null when it isn't on one. */
   stack: address.get('stack') === 'none' ? null : (address.get('stack') ?? 'APP-51'),
   /** How long each answer takes, in ms. */
-  wait: { 'bitbucket.status': 500, 'bitbucket.connect': 700, 'bitbucket.disconnect': 200, 'closeout.check': 900, 'closeout.complete': 200, 'closeout.release': 400, 'closeout.delete': 300, 'git.mark': 10, 'stacks.list': git, 'stacks.status': prs, 'stack.get': git, 'prs.get': prs, 'stack.fetch': origin, 'stack.restack': 700, 'stack.update': 900, 'stack.push': 700, 'stack.fix': 500 } as Record<Request, number>,
+  wait: { 'pr.retarget': 500, 'bitbucket.status': 500, 'bitbucket.connect': 700, 'bitbucket.disconnect': 200, 'closeout.check': 900, 'closeout.complete': 200, 'closeout.release': 400, 'closeout.delete': 300, 'git.mark': 10, 'stacks.list': git, 'stacks.status': prs, 'stack.get': git, 'prs.get': prs, 'stack.fetch': origin, 'stack.restack': 700, 'stack.update': 900, 'stack.push': 700, 'stack.fix': 500 } as Record<Request, number>,
   /** The requests that fail, with what they say. */
   fail: Object.fromEntries((address.get('fail') ?? '').split(',').map((name) => [name, 'no network'])) as Partial<Record<Request, string>>,
   twists: new Set((address.get('twists') ?? '').split(',').filter(Boolean) as Twist[]),
@@ -102,6 +102,7 @@ const ACTIONS = {
   'stack.restack': { phases: ['rebasing', 'rebased'], twist: 'restacked', result: { kind: 'done', moved: ['APP-51_3'] } },
   'stack.update': { phases: ['rebasing', 'rebased'], twist: 'restacked', result: { kind: 'done', moved: ['APP-51_1', 'APP-51_2', 'APP-51_3'] } },
   'stack.push': { phases: ['pushing', 'pushed'], twist: 'pushed', result: { pushed: ['APP-51_3'], failed: [] } },
+  'pr.retarget': { phases: [], twist: null, result: { ok: true, id: 302, destination: 'APP-51_1' } },
   'stack.fix': { phases: [], twist: null, result: { ok: true, detail: 'APP-51_3 is now as it is on origin.' } }
 } as const
 
@@ -114,6 +115,8 @@ async function act(name: keyof typeof ACTIONS): Promise<unknown> {
   if (phases[0]) step(phases[0])
   await half
   if (answer) return answer
+  if (name === 'pr.retarget') stage.twists.delete('wrong-target')
+  if (name === 'stack.fix') stage.twists.delete('merged-into')
   if (phases[1]) step(phases[1])
   if (twist) stage.twists.add(twist)
   await new Promise((resolve) => setTimeout(resolve, stage.wait[name] / 2))
@@ -163,6 +166,7 @@ function twisted(name: Request, answer: any): unknown {
     if (twists.has('restacked')) Object.assign(top, { behind: 0, needsPush: !twists.has('pushed') })
     if (twists.has('middle-behind')) answer.entries.forEach((entry: { behind: number }, i: number) => (entry.behind = i === 1 ? 1 : 0))
     if (twists.has('shared')) answer.authors = { mine: 4, others: [{ name: 'Dana Reyes', commits: 2 }] }
+    if (twists.has('merged-into')) Object.assign(answer.entries[1], { mergedInto: answer.entries[0].branch, needsPush: false, behind: 0 })
     if (twists.has('theirs')) answer.authors = { mine: 0, others: [{ name: 'Dana Reyes', commits: 6 }] }
     if (twists.has('fourteen-branches')) {
       const [bottom, next] = answer.entries
@@ -181,6 +185,8 @@ function twisted(name: Request, answer: any): unknown {
     const titles = ['Read tax rates from the new service', 'Show the tax on each line of the cart and in the receipt email', 'Drop the old tax tables']
     Object.values<any>(answer.byBranch).forEach((pr, i) => {
       pr.title = titles[i % titles.length]
+      if (twists.has('wrong-target') && i === 1) pr.destination = 'develop'
+      if (twists.has('merged-into') && i === 1) pr.state = 'MERGED'
       if (twists.has('ci-passed') && pr.ci?.rollup === 'INPROGRESS') pr.ci.rollup = 'SUCCESSFUL'
       // GitHub points a landed branch's PR at the base.
       if (twists.has('bottom-landed') && i === 1) pr.destination = 'develop'

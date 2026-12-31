@@ -122,6 +122,7 @@ const runner = createRunner({
   restack: (target) => orca.plugin.request('stack.restack', target, LONGEST),
   update: (target) => orca.plugin.request('stack.update', target, LONGEST),
   push: (target) => orca.plugin.request('stack.push', target, LONGEST),
+  retarget: (target) => orca.plugin.request('pr.retarget', target, LONGEST),
   fix: (target) => orca.plugin.request('stack.fix', target, LONGEST),
   showTerminal: (terminalId) => orca.plugin.request('agent.focus', { terminalId }),
   othersOn: async (stack) => (ownership(stack, await readClaims()) === 'mine' ? null : (stack.authors ?? null)),

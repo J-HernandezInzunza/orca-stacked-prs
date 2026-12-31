@@ -1,18 +1,20 @@
 // Runs Restack, Push and Update for a workspace, and keeps what each left to say. Switching workspaces doesn't stop one:
 // its result waits where it was started. No DOM; every change goes out through `show`.
 import { parseStackBranch } from '../names'
-import type { Fix, StackAuthors } from '../protocol'
+import type { Fix, RetargetResult, StackAuthors } from '../protocol'
 import type { FixResult, ProgressEvent, PushResult, RestackResult } from '../restack'
 import type { Stack } from './loader'
-import { askBeforePush, pushResult, restackResult, takeOriginResult, type Result, type Step } from './result'
+import { askBeforePush, fixResult, pushResult, restackResult, retargetResult, type RepairStep, type Result, type Step } from './result'
 
-export type Action = 'restack' | 'push' | 'update' | 'take-origin'
+export type Action = 'restack' | 'push' | 'update' | 'take-origin' | 'repair'
 
 /** What's going on in one workspace. */
 export type Activity = {
   /** The stack it's about, to tell its branches from another's. */
   key: string | null
   running: Action | null
+  /** Which repair that is. */
+  repair?: RepairStep | null
   /** Each branch's last step in what's running. */
   progress: Record<string, ProgressEvent>
   result: Result | null
@@ -25,6 +27,7 @@ export type RunnerDeps = {
   update(target: Target): Promise<RestackResult>
   push(target: Target & { anyway: boolean; overwrite?: boolean }): Promise<PushResult>
   fix(target: Target & { branch: string; fix: Fix }): Promise<FixResult>
+  retarget(target: Target & { branch: string }): Promise<RetargetResult>
   showTerminal(terminalId: string): Promise<unknown>
   /** The commits' authors to ask about before a push, or null when the stack is yours. */
   othersOn(stack: Stack): Promise<StackAuthors | null>
@@ -45,14 +48,14 @@ export function createRunner(deps: RunnerDeps) {
     deps.show()
   }
 
-  async function run(workspace: string | null, key: string, action: Action, work: () => Promise<Result | null>): Promise<void> {
+  async function run(workspace: string | null, key: string, action: Action, work: () => Promise<Result | null>, repair: RepairStep | null = null): Promise<void> {
     if (activityIn(workspace).running) return
     const release = deps.hold(workspace)
-    change(workspace, { key, running: action, progress: {}, result: null })
+    change(workspace, { key, running: action, repair, progress: {}, result: null })
     const [result] = await Promise.all([work().catch((error): Result => failure(action, error)), new Promise((done) => setTimeout(done, pace.leastMs))])
     // The branches, the result and the freed buttons change together, once git has the outcome.
     await release()
-    change(workspace, { running: null, progress: {}, result })
+    change(workspace, { running: null, repair: null, progress: {}, result })
     if (result?.isBrief) setTimeout(() => activityIn(workspace).result === result && change(workspace, { result: null }), pace.briefMs)
   }
 
@@ -73,7 +76,15 @@ export function createRunner(deps: RunnerDeps) {
         // The base was checked just before this was offered.
         return push({ anyway: true, overwrite: true })
       case 'take-origin':
-        return run(workspace, stack.key, 'take-origin', async () => takeOriginResult(await deps.fix({ ...target, branch: step.branch, fix: 'take-origin' })))
+        return run(workspace, stack.key, 'take-origin', async () => fixResult('take-origin', await deps.fix({ ...target, branch: step.branch, fix: 'take-origin' })))
+      case 'keep-merge':
+      case 'undo-merge':
+      case 'fold-merge': {
+        const { does: fix, branch } = step
+        return run(workspace, stack.key, 'repair', async () => fixResult(fix, await deps.fix({ ...target, branch, fix })), step)
+      }
+      case 'retarget':
+        return run(workspace, stack.key, 'repair', async () => retargetResult(await deps.retarget({ ...target, branch: step.branch })), step)
       case 'show-terminal':
         return deps.showTerminal(step.terminalId)
       case 'dismiss':
@@ -101,7 +112,7 @@ export function createRunner(deps: RunnerDeps) {
   }
 }
 
-const FAILED: Record<Action, string> = { restack: 'Restack failed', push: 'Push failed', update: 'Update failed', 'take-origin': "Couldn't take origin's" }
+const FAILED: Record<Action, string> = { restack: 'Restack failed', push: 'Push failed', update: 'Update failed', 'take-origin': "Couldn't take origin's", repair: "That didn't work" }
 
 function failure(action: Action, error: unknown): Result {
   return { tone: 'danger', title: FAILED[action], lines: [error instanceof Error ? error.message : String(error)], choices: [] }
