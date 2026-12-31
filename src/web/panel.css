@@ -189,7 +189,7 @@ main { margin-top: 6px; }
 
 /* Whose a stack is, when it isn't only yours. */
 #owner { margin-top: 4px; padding: 10px 12px 12px; border: 1px dashed var(--line); border-radius: 9px; }
-#owner h2 { font-size: 13px; font-weight: 600; line-height: 20px; }
+#owner h2 { overflow: hidden; font-size: 13px; font-weight: 600; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
 #owner p { height: 36px; overflow: hidden; color: var(--neutral); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 /* Two places, so a button that changes its words doesn't push the other. */
 #owner div { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-width: 340px; margin-top: 8px; }
@@ -264,7 +264,7 @@ pre { margin-top: 4px; padding: 8px 10px; overflow-x: auto; border: 1px solid va
   .actions svg { display: none; }
   #closing-summary { height: 120px; }
   #team-note, #accounts .detail, #owner p { height: 54px; }
-  #owner div { grid-template-columns: 1fr; }
+  #owner div { grid-template-columns: 1fr; align-content: start; min-height: 62px; }
   :is(#closing, #accounts) .detail { height: 36px; line-height: 18px; white-space: normal; }
   :root { --aside: 12px; }
   /* The ring says it; the words stay for screen readers. */

@@ -27,6 +27,6 @@ export function ownerOf(stack: Stack, claims: Claims): Owner | null {
     return { title: 'Whose stack is this?', text: `${text} Only its owner closes it out.`, choices }
   }
   const undo = { does: 'undo' as const, label: 'Undo' }
-  if (claim === 'mine') return { title: 'You said this stack is yours', text, choices: [undo] }
-  return { title: "You said this stack isn't yours", text, choices: [undo, FORGET] }
+  if (claim === 'mine') return { title: "You said it's yours", text, choices: [undo] }
+  return { title: "You said it isn't yours", text, choices: [undo, FORGET] }
 }
