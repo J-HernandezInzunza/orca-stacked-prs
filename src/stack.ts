@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { BASE_CONFIG, parseStackBranch } from './names'
+import { BASE_CONFIG, isAside, parseStackBranch } from './names'
 
 export type Git = (
   cwd: string,
@@ -179,6 +179,7 @@ export async function resolveBase(git: Git, repo: string): Promise<string | null
  */
 export function discoverStack(git: Git, repo: string): Promise<StackResult>
 export function discoverStack(git: Git, repo: string, key: string): Promise<KeyedStackResult>
+export function discoverStack(git: Git, repo: string, key?: string): Promise<StackResult | KeyedStackResult>
 export async function discoverStack(git: Git, repo: string, wanted?: string): Promise<StackResult | KeyedStackResult> {
   const run = (...args: string[]) => git(repo, args)
   const ok = async (...args: string[]) => (await run(...args)).code === 0
@@ -455,7 +456,7 @@ async function otherWorktrees(
   let path: string | null = null
   for (const line of list.stdout.split('\n')) {
     if (line.startsWith('worktree ')) path = line.slice('worktree '.length)
-    else if (line.startsWith('branch refs/heads/') && path && real(path) !== self) {
+    else if (line.startsWith('branch refs/heads/') && path && !isAside(path) && real(path) !== self) {
       byBranch.set(line.slice('branch refs/heads/'.length), path)
     }
   }
@@ -476,7 +477,8 @@ export async function gitMark(git: Git, repo: string): Promise<string | null> {
   return createHash('sha1').update(refs.stdout).digest('hex')
 }
 
-async function isRebasing(git: Git, repo: string): Promise<boolean> {
+/** Halfway through a rebase, or with a conflict to resolve in one. */
+export async function isRebasing(git: Git, repo: string): Promise<boolean> {
   const { stdout } = await git(repo, ['rev-parse', '--path-format=absolute', '--git-path', 'rebase-merge', '--git-path', 'rebase-apply'])
   return stdout.split('\n').some((path) => existsSync(path))
 }

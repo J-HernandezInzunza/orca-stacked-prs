@@ -11,6 +11,8 @@ export type Step =
   | { does: 'take-origin'; branch: string }
   /** Hands the conflict that Restack or Update hit to Claude Code. */
   | { does: 'resolve'; action: 'restack' | 'update' }
+  /** Undoes what Claude Code left halfway in a folder of its own. */
+  | { does: 'give-up' }
   | AgentStep
   | RepairStep
 /** About Claude Code, once it's at work (agent.ts). */
@@ -34,8 +36,14 @@ export type Result = {
   agent?: HandedOver
 }
 
+export const GIVE_UP: Choice = { does: 'give-up', label: 'Undo what it left', isRisky: true }
+export const GIVING_UP = 'Undoing that drops what it was in the middle of. Every branch goes back to its last commit.'
+
 export function restackResult(action: 'restack' | 'update', result: RestackResult, base: string, stale: StaleBase | null = null): Result {
   const isUpdate = action === 'update'
+  if (result.kind === 'refused' && result.reason === 'left-halfway') {
+    return { tone: 'warning', title: 'Claude Code left this halfway', lines: [result.detail, GIVING_UP], choices: [GIVE_UP] }
+  }
   if (result.kind === 'refused') return { tone: 'warning', title: isUpdate ? "Can't update" : "Can't restack", lines: [result.detail], choices: [] }
   if (result.kind === 'conflict') return conflict(action, result)
   const dropped = result.dropped?.length ? [`Dropped, already in ${base}: ${result.dropped.join(', ')}.`] : []

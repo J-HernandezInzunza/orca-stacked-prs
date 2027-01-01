@@ -4,10 +4,11 @@
 // we last saw. Both refuse rather than guess; neither touches the default branch.
 import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { SET_BASE } from './names'
+import { parseStackBranch, SET_BASE } from './names'
 import type { PrInfo } from './pr-host'
 import type { PrsView } from './protocol'
-import { commitsOnlyIn, discoverStack, forkPoint, type Git, type StackEntry, type StackResult } from './stack'
+import { inRunFolder, quietly, whereRebasing } from './aside'
+import { commitsOnlyIn, discoverStack, forkPoint, type Git, type KeyedStack, type StackEntry } from './stack'
 import { foldable, parentLost } from './tree'
 
 export type RestackRefusal =
@@ -15,15 +16,22 @@ export type RestackRefusal =
   | 'rebase-in-progress'
   | 'dirty'
   | 'other-worktree'
-  | 'not-local'
   | 'missing-parent'
   | 'squash-merged'
   | 'merged-into-parent'
   | 'no-default'
   | 'fetch-failed'
+  /** A branch was checked out, or moved, while the stack was rebased in a folder of its own. */
+  | 'changed'
+  /** Claude Code's folder for the stack is still there: with something halfway in it, or with its terminal open. */
+  | 'left-halfway'
+  | 'claude-there'
 
-/** Claude Code in its terminal, the workspace that's in, and the branches it's to put on their parents. */
-export type HandedOver = { terminalId: string; branches: string[]; workspaceId?: string }
+/**
+ * Claude Code in its terminal, the workspace that's in, and the branches it's to put on their parents. `folder` when it works in
+ * one of its own, since none of them was checked out.
+ */
+export type HandedOver = { terminalId: string; branches: string[]; workspaceId?: string; folder?: string }
 
 export type RestackResult =
   | { kind: 'done'; moved: string[]; /** Update only: branches already in the default branch. */ dropped?: string[] }
@@ -33,7 +41,7 @@ export type RestackResult =
       kind: 'conflict'
       detail: string
       /** The rebases to redo, in order (see RebaseStep), then back to `current`. */
-      redo: { branches: string[]; steps: RebaseStep[]; current: string }
+      redo: { branches: string[]; steps: RebaseStep[]; /** Null when none of them is checked out. */ current: string | null }
       /** Set by the worker once Claude Code is resolving it (`_6`). */
       agent?: HandedOver
       /** Why Claude Code couldn't be started, if it couldn't. */
@@ -92,7 +100,6 @@ async function rebaseInProgress(git: Git, repo: string): Promise<boolean> {
 }
 
 type Refused = Extract<RestackResult, { kind: 'refused' }>
-type Stack = Extract<StackResult, { kind: 'stack' }>
 
 const NO_STACK: Refused = { kind: 'refused', reason: 'no-stack', detail: 'This branch is not part of a stack.' }
 const NO_BASE: Refused = { kind: 'refused', reason: 'no-default', detail: `No base branch found on origin. ${SET_BASE}` }
@@ -118,10 +125,6 @@ function checkBranches(entries: StackEntry[], byBranch: Record<string, PrInfo> =
       reason: 'other-worktree',
       detail: elsewhere.map((e) => `${e.branch} is checked out in ${e.worktree}`).join('; ')
     }
-  }
-  const remoteOnly = entries.filter((e) => !e.local)
-  if (remoteOnly.length) {
-    return { kind: 'refused', reason: 'not-local', detail: `Only on origin: ${names(remoteOnly)}. Check them out first.` }
   }
   const mergedIn = entries.filter((e) => e.mergedInto)
   if (mergedIn.length) {
@@ -164,8 +167,11 @@ function mergedBelow(entries: StackEntry[], bottom: StackEntry | undefined): str
   if (bottom?.parentReason !== 'merged-previous') return null
   const below = entries.filter((e) => e.position < bottom.position).pop()
   if (!below) return null
-  return below.local ? `refs/heads/${below.branch}` : `refs/remotes/origin/${below.branch}`
+  return refOf(below)
 }
+
+/** Where a branch is read: here, or on origin when that's the only place it is. */
+const refOf = ({ branch, local }: StackEntry) => (local ? `refs/heads/${branch}` : `refs/remotes/origin/${branch}`)
 
 /**
  * The rebase for each branch in `chain`, bottom up: the first onto `base` (Update: the default
@@ -179,19 +185,22 @@ async function planSteps(
   chain: StackEntry[],
   base: string | null,
   defaultRef: string | null,
-  builtOn: string | null = null
+  builtOn: string | null = null,
+  below: StackEntry | null = null
 ): Promise<RebaseStep[]> {
   const steps: RebaseStep[] = []
   for (const [i, entry] of chain.entries()) {
     if (i === 0 && base) {
       // Built on a squash-merged branch, it leaves that one's commits behind: the squash has them.
-      const upstream = builtOn ? await forkPoint(git, repo, `refs/heads/${entry.branch}`, builtOn, defaultRef) : null
+      const upstream = builtOn ? await forkPoint(git, repo, refOf(entry), builtOn, defaultRef) : null
       steps.push({ branch: entry.branch, onto: base, upstream })
       continue
     }
     const parent = entry.parent!
-    const branchRef = `refs/heads/${entry.branch}`
-    const parentRef = `refs/heads/${parent}`
+    const branchRef = refOf(entry)
+    // Its parent is the branch before it, or the one before the chain.
+    const parentEntry = (i ? chain[i - 1] : below) ?? entry
+    const parentRef = parentEntry.branch === parent ? refOf(parentEntry) : `refs/heads/${parent}`
     const upstream =
       (await forkPoint(git, repo, branchRef, parentRef, defaultRef)) ??
       (await git(repo, ['merge-base', branchRef, parentRef])).stdout
@@ -250,20 +259,98 @@ async function rebaseSteps(
   return { kind: 'done', moved }
 }
 
+/** With none of the stack checked out, one of its branches can still be in the middle of a rebase somewhere. */
+async function midRebase(git: Git, repo: string, key: string): Promise<Refused | null> {
+  const path = await whereRebasing(git, repo, key)
+  return path ? { kind: 'refused', reason: 'rebase-in-progress', detail: `A rebase of ${key} is in progress in ${path}. Finish or abort it first.` } : null
+}
+
+/**
+ * Runs `steps` in a folder of its own, for a stack with none of its branches checked out. Nothing here moves until every rebase
+ * went well: then all its branches do, and one that was only on origin gets a local copy for Push to send.
+ */
+async function rebaseAside(git: Git, repo: string, steps: RebaseStep[], entries: StackEntry[], onProgress: OnProgress): Promise<RestackResult> {
+  const halfway = await midRebase(git, repo, parseStackBranch(entries[0].branch)!.key)
+  if (halfway) return halfway
+  const quiet = quietly(git)
+  const idOf = async (ref: string) => (await git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).stdout
+  const before = new Map<string, string>()
+  for (const entry of entries) before.set(entry.branch, await idOf(refOf(entry)))
+  const after = new Map<string, string>()
+
+  const conflict = await inRunFolder(git, repo, before.get(steps[0].branch)!, async (folder): Promise<RestackResult | null> => {
+    for (const { branch, onto, upstream } of steps) {
+      const from = before.get(branch)!
+      const target = after.get(onto) ?? before.get(onto) ?? (await idOf(ontoRef(onto)))
+      if ((await git(repo, ['merge-base', '--is-ancestor', target, from])).code === 0) continue
+      onProgress({ branch, phase: 'rebasing', from: from.slice(0, 7) })
+      const rebase = await quiet(folder, ['rebase', '-q', ...(upstream ? ['--onto', target, upstream, from] : [target, from])])
+      if (rebase.code !== 0) {
+        for (const failed of [...after.keys(), branch]) onProgress({ branch: failed, phase: 'failed', message: 'conflict; rebase aborted' })
+        return { kind: 'conflict', detail: rebase.stderr || rebase.stdout, redo: { branches: steps.map((s) => s.branch), steps, current: null } }
+      }
+      const to = (await git(folder, ['rev-parse', 'HEAD'])).stdout
+      if (to === from) continue
+      after.set(branch, to)
+      onProgress({ branch, phase: 'rebased', from: from.slice(0, 7), to: to.slice(0, 7) })
+    }
+    return null
+  })
+  return conflict ?? (await moveBranches(git, repo, entries.filter((e) => after.has(e.branch)), before, after))
+}
+
+/** Moves branches that nobody has checked out, all or none, and only from where they were read. */
+async function moveBranches(git: Git, repo: string, entries: StackEntry[], before: Map<string, string>, after: Map<string, string>): Promise<RestackResult> {
+  const refuse = (detail: string): RestackResult => ({ kind: 'refused', reason: 'changed', detail: `${detail} Nothing was moved, so try again.` })
+  const opened = (await git(repo, ['worktree', 'list', '--porcelain'])).stdout.split('\n')
+  const nowOpen = entries.find(({ branch }) => opened.includes(`branch refs/heads/${branch}`))
+  if (nowOpen) return refuse(`${nowOpen.branch} was checked out meanwhile.`)
+  const moved: StackEntry[] = []
+  for (const entry of entries) {
+    const { branch, local } = entry
+    // An empty one says it mustn't be there yet.
+    const was = local ? before.get(branch)! : ''
+    const done = await git(repo, ['update-ref', '-m', 'stacked-prs: rebase', `refs/heads/${branch}`, after.get(branch)!, was])
+    if (done.code === 0) {
+      moved.push(entry)
+      continue
+    }
+    for (const { branch: back, local: wasLocal } of moved) {
+      await git(repo, wasLocal ? ['update-ref', `refs/heads/${back}`, before.get(back)!, after.get(back)!] : ['update-ref', '-d', `refs/heads/${back}`, after.get(back)!])
+    }
+    return refuse(`${branch} changed meanwhile.`)
+  }
+  for (const { branch, local } of moved) if (!local) await git(repo, ['branch', '-q', `--set-upstream-to=origin/${branch}`, branch])
+  return { kind: 'done', moved: moved.map((e) => e.branch) }
+}
+
+/** Copies here of the branches that are only on origin: `git rebase` moves a local one. */
+export async function makeLocal(git: Git, repo: string, entries: StackEntry[]): Promise<void> {
+  for (const { branch, local } of entries) if (!local) await git(repo, ['branch', '-q', '--track', branch, `origin/${branch}`])
+}
+
+/** In the folder the stack is checked out in, or else in one of its own. */
+async function rebase(git: Git, repo: string, steps: RebaseStep[], entries: StackEntry[], current: string | null, onProgress: OnProgress): Promise<RestackResult> {
+  if (current === null) return rebaseAside(git, repo, steps, entries, onProgress)
+  await makeLocal(git, repo, entries)
+  return rebaseSteps(git, repo, steps, current, onProgress)
+}
+
 /** `prs`, when given, catch a branch that skips a gap but whose PR targets the gap. */
 export async function restack(
   git: Git,
   repo: string,
   onProgress: OnProgress = silent,
-  prs: PrsView | null = null
+  prs: PrsView | null = null,
+  key?: string
 ): Promise<RestackResult> {
-  const stack = await discoverStack(git, repo)
+  const stack = await discoverStack(git, repo, key)
   if (stack.kind !== 'stack') return NO_STACK
   const { current } = stack
   // Merged branches are done; the lowest unmerged branch is the base.
   const entries = stack.entries.filter((e) => !e.inDefault)
   const byBranch = prs?.kind === 'ok' ? prs.byBranch : {}
-  const dirty = await checkWorkingTree(git, repo)
+  const dirty = current === null ? null : await checkWorkingTree(git, repo)
   if (dirty) return dirty
   if (!stack.defaultBranch) return NO_BASE
   const refused = checkBranches(entries, byBranch)
@@ -274,7 +361,8 @@ export async function restack(
   const upper = entries.slice(1)
   if (!upper.some((e) => (e.behind ?? 0) > 0)) return { kind: 'done', moved: [] }
   const defaultRef = stack.defaultBranch ? `refs/remotes/origin/${stack.defaultBranch}` : null
-  return rebaseSteps(git, repo, await planSteps(git, repo, upper, null, defaultRef), current, onProgress)
+  const steps = await planSteps(git, repo, upper, null, defaultRef, null, entries[0])
+  return rebase(git, repo, steps, entries, current, onProgress)
 }
 
 export async function fetchOrigin(git: Git, repo: string): Promise<{ ok: true } | { ok: false; message: string }> {
@@ -290,16 +378,17 @@ export async function updateFromDefault(
   git: Git,
   repo: string,
   prs: PrsView | null,
-  onProgress: OnProgress = silent
+  onProgress: OnProgress = silent,
+  key?: string
 ): Promise<RestackResult> {
-  const first = await discoverStack(git, repo)
+  const first = await discoverStack(git, repo, key)
   if (first.kind !== 'stack') return NO_STACK
-  const dirty = await checkWorkingTree(git, repo)
+  const dirty = first.current === null ? null : await checkWorkingTree(git, repo)
   if (dirty) return dirty
 
   const fetched = await fetchOrigin(git, repo)
   if (!fetched.ok) return { kind: 'refused', reason: 'fetch-failed', detail: fetched.message }
-  const stack = (await discoverStack(git, repo)) as Stack
+  const stack = await discoverStack(git, repo, key)
   if (stack.kind !== 'stack') return NO_STACK
   if (!stack.defaultBranch) {
     return NO_BASE
@@ -331,11 +420,11 @@ export async function updateFromDefault(
   if (!chain.length) return { kind: 'done', moved: [], dropped }
 
   const onto = `refs/remotes/origin/${stack.defaultBranch}`
-  const onLatest = (await git(repo, ['merge-base', '--is-ancestor', onto, `refs/heads/${chain[0].branch}`])).code === 0
+  const onLatest = (await git(repo, ['merge-base', '--is-ancestor', onto, refOf(chain[0])])).code === 0
   if (onLatest && !chain.slice(1).some((e) => (e.behind ?? 0) > 0)) return { kind: 'done', moved: [], dropped }
 
   const steps = await planSteps(git, repo, chain, `origin/${stack.defaultBranch}`, onto, mergedBelow(stack.entries, chain[0]))
-  const result = await rebaseSteps(git, repo, steps, stack.current, onProgress)
+  const result = await rebase(git, repo, steps, chain, stack.current, onProgress)
   return result.kind === 'done' ? { ...result, dropped } : result
 }
 
@@ -343,7 +432,7 @@ export async function updateFromDefault(
  * The lowest unmerged branch, when origin's default branch has commits it lacks. Counted against the
  * default branch itself, not the branch's parent: a merged parent still on origin hides the move.
  */
-async function staleBase(git: Git, repo: string, stack: Pick<Stack, 'entries' | 'defaultBranch'>): Promise<StaleBase | null> {
+async function staleBase(git: Git, repo: string, stack: Pick<KeyedStack, 'entries' | 'defaultBranch'>): Promise<StaleBase | null> {
   const base = stack.entries.find((e) => !e.inDefault)
   if (!base?.local || !stack.defaultBranch) return null
   const range = `refs/heads/${base.branch}..refs/remotes/origin/${stack.defaultBranch}`
@@ -423,15 +512,18 @@ export async function push(
   return result
 }
 
-type Found = { stack: Stack; entry: StackEntry }
+type Found = { stack: KeyedStack; entry: StackEntry }
 
 /** Fetches, then finds `branch` in the stack; the fixes below act on what origin has now. */
 async function freshEntry(git: Git, repo: string, branch: string): Promise<Found | FixResult> {
-  const dirty = await checkWorkingTree(git, repo)
+  // With none of the stack checked out here, they only move branches, so what's in the folder doesn't matter.
+  const { key } = parseStackBranch(branch)!
+  const head = parseStackBranch((await git(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).stdout)
+  const dirty = head?.key === key ? await checkWorkingTree(git, repo) : await midRebase(git, repo, key)
   if (dirty) return { ok: false, message: dirty.detail }
   const fetched = await fetchOrigin(git, repo)
   if (!fetched.ok) return { ok: false, message: fetched.message }
-  const stack = await discoverStack(git, repo)
+  const stack = await discoverStack(git, repo, key)
   if (stack.kind !== 'stack') return { ok: false, message: NO_STACK.detail }
   // Without one, work that already landed looks unmerged, and Undo would rewind origin over it.
   if (!stack.defaultBranch) return { ok: false, message: NO_BASE.detail }
@@ -455,7 +547,7 @@ async function mergedPair(git: Git, repo: string, branch: string) {
 }
 
 /** Moves local `branch` to origin's tip; only a fast-forward, so nothing local is lost. */
-async function fastForward(git: Git, repo: string, branch: string, current: string): Promise<FixResult | null> {
+async function fastForward(git: Git, repo: string, branch: string, current: string | null): Promise<FixResult | null> {
   const local = `refs/heads/${branch}`
   const origin = `refs/remotes/origin/${branch}`
   if ((await git(repo, ['merge-base', '--is-ancestor', local, origin])).code !== 0) {
@@ -480,7 +572,7 @@ export async function keepMerge(git: Git, repo: string, branch: string): Promise
   if (stack.current === entry.branch) await git(repo, ['checkout', '-q', parent.branch])
   const failed = await fastForward(git, repo, parent.branch, current)
   if (failed) {
-    if (current !== stack.current) await git(repo, ['checkout', '-q', stack.current])
+    if (stack.current && current !== stack.current) await git(repo, ['checkout', '-q', stack.current])
     return failed
   }
   if (entry.onOrigin) {

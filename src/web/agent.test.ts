@@ -20,14 +20,15 @@ async function start(kept: Agents = {}, changes: Partial<AgentDeps> = {}) {
     isClean: async () => now.isClean,
     ask: async () => ({ alive: now.isAlive, state: now.orca }),
     showTerminal: async (id) => log.push(`show ${id}`),
-    closeTerminal: async (id) => log.push(`close ${id}`),
+    closeTerminal: async ({ terminalId, key }) => log.push(`close ${terminalId} ${key}`),
+    giveUp: async ({ key }) => (log.push(`give up ${key}`), { message: null }),
     changed: () => log.push('changed'),
     show: () => {},
     ...changes
   })
   await settled()
   if (!Object.keys(kept).length) follower.follow('ws', stack, { terminalId: 't1', branches: ['APP-51_3'], workspaceId: 'ws' })
-  const choose = (does: 'dismiss' | 'check-agent' | 'close-agent' | 'show-terminal') => follower.choose(follower.on(stack)!, { does } as Step)
+  const choose = (does: 'dismiss' | 'check-agent' | 'close-agent' | 'show-terminal' | 'give-up') => follower.choose(follower.on(stack)!, { does } as Step)
   return { follower, log, now, choose, state: () => follower.on(stack)?.state, title: () => follower.resultOn(stack)?.title, stored: () => stored }
 }
 const saved = (state: Agents[string]['state']): Agents => ({ ws: { terminalId: 't1', branches: ['APP-51_3'], workspaceId: 'ws', state, repo: stack.repo } })
@@ -140,11 +141,31 @@ test('closing its session ends it', async () => {
   const { choose, log, state, stored } = await start(saved('finished'))
   await choose('show-terminal')
   await choose('close-agent')
-  assert.deepEqual([log, state(), stored()], [['show t1', 'close t1'], undefined, {}])
+  assert.deepEqual([log, state(), stored()], [['show t1', 'close t1 APP-51'], undefined, {}])
 })
 
 test("when git or Orca can't be reached, it stays as it was", async () => {
   const { follower, state } = await start({}, { readStack: () => Promise.reject(new Error('no git')) })
   await follower.look(stack)
   assert.equal(state(), 'working')
+})
+
+test('stopped halfway in a folder of its own, with its terminal closed: what it left can be undone', async () => {
+  const left = { ws: { ...saved('working').ws, folder: '/repo/.claude/worktrees/stacked-prs/claude-APP-51' } }
+  const { follower, now, log, choose, state } = await start(left)
+  now.isAlive = false
+  await follower.look(stack)
+  assert.equal(state(), 'stopped')
+  assert.deepEqual(follower.resultOn(stack)?.choices.map(({ does }) => does), ['give-up', 'check-agent'])
+  await choose('give-up')
+  assert.ok(log.includes('give up APP-51'))
+  assert.equal(state(), undefined)
+})
+
+test('pressing a button it holds says again what was put away', async () => {
+  const { follower, choose, title } = await start()
+  await choose('dismiss')
+  assert.equal(title(), undefined)
+  follower.tell(follower.on(stack)!)
+  assert.equal(title(), 'Claude Code is on the conflict')
 })

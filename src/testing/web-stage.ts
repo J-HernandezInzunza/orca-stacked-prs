@@ -7,7 +7,7 @@ import { showcase } from './showcase'
 
 type Request = 'agent.resolve' | 'agent.alive' | 'agent.focus' | 'agent.close' | 'repo.clean' | 'pr.retarget' | 'bitbucket.status' | 'bitbucket.connect' | 'bitbucket.disconnect' | 'closeout.check' | 'closeout.complete' | 'closeout.release' | 'closeout.delete' | 'git.mark' | 'stacks.list' | 'stacks.status' | 'stack.get' | 'prs.get' | 'stack.fetch' | 'stack.restack' | 'stack.update' | 'stack.push' | 'stack.fix'
 /** What happened to the stack since: it's done to the answers, so git and the PRs agree. */
-type Twist = 'base-moved' | 'long-base' | 'conflict' | 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'theirs' | 'wrong-target' | 'merged-into' | 'on-the-lowest' | 'APP-57-merged' | 'one-declined' | 'one-kept'
+type Twist = 'base-moved' | 'long-base' | 'conflict' | 'long-names' | 'fourteen-branches' | 'bottom-landed' | 'ci-passed' | 'signed-out' | 'restacked' | 'middle-behind' | 'pushed' | 'shared' | 'theirs' | 'wrong-target' | 'merged-into' | 'on-the-lowest' | 'not-checked-out' | 'APP-57-merged' | 'one-declined' | 'one-kept'
 
 /** Orca's own neutral colors. */
 const THEMES = {
@@ -201,6 +201,7 @@ function twisted(name: Request, answer: any): unknown {
   if (name === 'stack.get' && answer.kind === 'stack') {
     answer.ticketUrl = `https://acme.atlassian.net/browse/${answer.key}`
     const top = answer.entries.at(-1)
+    if (twists.has('not-checked-out')) answer.current = null
     if (twists.has('on-the-lowest')) answer.current = answer.entries[0].branch
     if (twists.has('restacked')) Object.assign(top, { behind: 0, needsPush: !twists.has('pushed') })
     if (twists.has('middle-behind')) answer.entries.forEach((entry: { behind: number }, i: number) => (entry.behind = i === 1 ? 1 : 0))
