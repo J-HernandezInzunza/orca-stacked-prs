@@ -95,45 +95,80 @@ export type StackResult =
 export type KeyedStack = Omit<Extract<StackResult, { kind: 'stack' }>, 'current'> & { current: string | null }
 export type KeyedStackResult = { kind: 'none'; reason: 'not-a-repo' } | KeyedStack
 
-/**
- * Non-merge commits in `theirs` that none of `ours` has, leaving out the default branch's and
- * rewritten copies: a commit in `ours` with the same author, author date and subject is the same
- * work moved by a rebase, whatever resolving a conflict did to its content.
- */
-export async function commitsOnlyIn(git: Git, repo: string, theirs: string, ours: string[], defaultRef: string | null) {
-  const not = [...ours, ...(defaultRef ? [defaultRef] : [])].map((ref) => `^${ref}`)
-  const format = '--format=%h%x00%ae%x00%at%x00%s'
-  const listed = await git(repo, ['log', '--no-merges', '--abbrev=7', format, theirs, ...not])
-  if (listed.code !== 0 || !listed.stdout) return []
-  const mine = await git(repo, ['log', '--no-merges', format, ...ours, ...(defaultRef ? [`^${defaultRef}`] : [])])
-  const identity = (line: string) => line.split('\0').slice(1).join('\0')
-  const rewritten = new Set(mine.stdout.split('\n').map(identity))
-  return listed.stdout
-    .split('\n')
-    .filter((line) => !rewritten.has(identity(line)))
-    .map((line) => {
-      const [id, , , subject] = line.split('\0')
-      return `${id} ${subject}`
-    })
+/** `identity` is the author, the second it was made and the subject, which a rebase and an amend keep. */
+type Commit = { id: string; identity: string; isAsMade: boolean }
+
+/** Newest first. */
+async function commitsIn(git: Git, repo: string, range: string[]): Promise<Commit[] | null> {
+  const { code, stdout } = await git(repo, ['log', '--format=%H%x00%at%x00%ct%x00%ae%x00%s', ...range])
+  if (code !== 0) return null
+  return stdout.split('\n').filter(Boolean).map((line) => {
+    const [id, authored, committed, ...rest] = line.split('\0')
+    return { id, identity: [authored, ...rest].join('\0'), isAsMade: authored === committed }
+  })
+}
+
+/** The files each of `commits` changes; none for a merge. */
+async function filesOf(git: Git, repo: string, commits: Commit[]): Promise<Map<string, string[]>> {
+  const ids = commits.map(({ id }) => id)
+  const { stdout } = await git(repo, ['log', '--no-walk=unsorted', '--name-only', '--no-renames', '--format=%x00%H', ...ids])
+  return new Map(stdout.split('\0').slice(1).map((block) => block.split('\n').filter(Boolean)).map(([id, ...files]) => [id, files]))
 }
 
 /**
- * Where `branch`'s own commits start on `parent`: the newest commit on it that `parent` also has,
- * as is or as a rewritten copy (same author, author date and subject, as a rebase keeps them).
- * Null when they share nothing outside the default branch. Rebasing `upstream..branch` moves just
- * its own commits, whatever happened to the parent since.
+ * The ones of `mine` that `theirs` has too: as is, or as another version of the same work, whatever resolving a conflict or an
+ * amend did to its content. Two can have one identity and not be versions of each other, as a script makes several "wip"
+ * commits in one second. Taking them for the same would leave one out, so:
+ * - each of `theirs` stands for one of `mine`, the oldest
+ * - two that are both as they were first made never match: a rebase or an amend gives one of them a later date
+ * - two that change different files don't either
+ */
+async function inBoth(git: Git, repo: string, mine: Commit[], theirs: Commit[]): Promise<Set<string>> {
+  const ids = new Set(mine.map(({ id }) => id))
+  const both = new Set(theirs.map(({ id }) => id).filter((id) => ids.has(id)))
+  const alikeIn = (commits: Commit[], others: Commit[]) => {
+    const identities = new Set(others.map(({ identity }) => identity))
+    return commits.filter(({ id, identity }) => !both.has(id) && identities.has(identity)).reverse()
+  }
+  const alike = alikeIn(mine, theirs)
+  const versions = alikeIn(theirs, mine)
+  if (!alike.length || !versions.length) return both
+
+  const files = await filesOf(git, repo, [...alike, ...versions])
+  const isSameWork = (a: Commit, b: Commit) => {
+    if (a.identity !== b.identity || (a.isAsMade && b.isAsMade)) return false
+    const [inA, inB] = [files.get(a.id) ?? [], files.get(b.id) ?? []]
+    return !inA.length || !inB.length || inA.some((file) => inB.includes(file))
+  }
+  for (const commit of alike) {
+    const at = versions.findIndex((version) => isSameWork(commit, version))
+    if (at < 0) continue
+    versions.splice(at, 1)
+    both.add(commit.id)
+  }
+  return both
+}
+
+/** Non-merge commits in `theirs` that none of `ours` has, in any version, leaving out the default branch's. */
+export async function commitsOnlyIn(git: Git, repo: string, theirs: string, ours: string[], defaultRef: string | null) {
+  const notDefault = defaultRef ? [`^${defaultRef}`] : []
+  const listed = await commitsIn(git, repo, ['--no-merges', theirs, ...notDefault, ...ours.map((ref) => `^${ref}`)])
+  if (!listed?.length) return []
+  const have = await inBoth(git, repo, listed, (await commitsIn(git, repo, ['--no-merges', ...ours, ...notDefault, `^${theirs}`])) ?? [])
+  return listed.filter(({ id }) => !have.has(id)).map(({ id, identity }) => `${id.slice(0, 7)} ${identity.split('\0')[2]}`)
+}
+
+/**
+ * Where `branch`'s own commits start on `parent`: the newest commit on it that `parent` also has, as is or in another version.
+ * Null when they share nothing outside the default branch. Rebasing `upstream..branch` moves just its own commits, whatever
+ * happened to the parent since.
  */
 export async function forkPoint(git: Git, repo: string, branch: string, parent: string, defaultRef: string | null) {
-  const not = defaultRef ? [`^${defaultRef}`] : []
-  const mine = await git(repo, ['log', '--format=%H%x00%ae%x00%at%x00%s', branch, ...not])
-  const theirs = await git(repo, ['log', '--format=%ae%x00%at%x00%s', parent, ...not])
-  if (mine.code !== 0 || theirs.code !== 0) return null
-  const shared = new Set(theirs.stdout.split('\n').filter(Boolean))
-  for (const line of mine.stdout.split('\n').filter(Boolean)) {
-    const [id, ...identity] = line.split('\0')
-    if (shared.has(identity.join('\0'))) return id
-  }
-  return null
+  const notDefault = defaultRef ? [`^${defaultRef}`] : []
+  const [mine, theirs] = await Promise.all([branch, parent].map((ref) => commitsIn(git, repo, [ref, ...notDefault])))
+  if (!mine || !theirs) return null
+  const shared = await inBoth(git, repo, mine, theirs)
+  return mine.find(({ id }) => shared.has(id))?.id ?? null
 }
 
 /** Fixed for the squash check's commit, so the same tree on the same base is always the same object. */
