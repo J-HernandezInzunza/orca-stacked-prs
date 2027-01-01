@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Restack and Update work on a stack that isn't checked out anywhere, and on one that's open in several workspaces.
+- They rebase in a temporary folder. Your branches move together once it all went well, and then the workspaces open on them get the new files. A conflict moves nothing, and a crash never leaves some moved and others not.
+- Uncommitted changes stop a Restack or an Update only in a workspace whose branch has to move.
+- With no workspace on the stack, Claude Code resolves a conflict in a folder of its own, and the stack says when something was left halfway there.
+- Restack no longer leaves out a commit that has the same author, second and message as one on the branch below, as a script or an agent can make them.
+
 ## 0.4.0
 
 - A new icon, with a lighter case that stands out on dark backgrounds.
