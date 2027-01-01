@@ -282,6 +282,18 @@ test('two commits with the same author, second and message are still two', async
   assert.deepEqual(filesOf('PROJ-1_2'), ['base', 'one', 'two'])
 })
 
+test('two that change the same file are a conflict to solve, not one left out', async () => {
+  f = makeFixture()
+  inOneSecond(() => {
+    f.git('checkout', '-q', '-b', 'PROJ-1_1')
+    wip('notes', 'one')
+    f.git('checkout', '-q', '-b', 'PROJ-1_2', 'develop')
+    wip('notes', 'two')
+  })
+  assert.equal((await restack(runGit, f.repo)).kind, 'conflict')
+  assert.equal(f.git('show', 'PROJ-1_2:notes'), 'two')
+})
+
 test('they are still two once one of them was amended', async () => {
   f = makeFixture()
   inOneSecond(() => {
@@ -298,18 +310,19 @@ test('they are still two once one of them was amended', async () => {
 
 test("so is a branch's own one on top of its parent's, when that is amended", async () => {
   f = makeFixture()
+  // Both change `notes`, far enough apart not to conflict.
+  const notes = (first: string, last: string) => [first, ...'abcdefgh', last].join('\n')
   inOneSecond(() => {
     f.git('checkout', '-q', '-b', 'PROJ-1_1')
-    wip('one')
+    wip('notes', notes('one', ''))
     f.git('checkout', '-q', '-b', 'PROJ-1_2')
-    wip('two')
+    wip('notes', notes('one', 'two'))
   })
   f.git('checkout', '-q', 'PROJ-1_1')
-  writeFileSync(join(f.repo, 'one'), 'amended')
+  writeFileSync(join(f.repo, 'notes'), notes('amended', ''))
   f.git('commit', '-q', '-a', '--amend', '--no-edit')
   assert.equal((await restack(runGit, f.repo)).kind, 'done')
-  assert.deepEqual(filesOf('PROJ-1_2'), ['base', 'one', 'two'])
-  assert.equal(f.git('show', 'PROJ-1_2:one'), 'amended')
+  assert.equal(f.git('show', 'PROJ-1_2:notes'), notes('amended', 'two'))
   assert.equal(f.git('rev-list', '--count', 'PROJ-1_1..PROJ-1_2'), '1', "the parent's old one is left behind")
 })
 
