@@ -109,22 +109,6 @@ test("it doesn't run the repo's hooks, or move branches through rebase.updateRef
   assert.ok(!existsSync(join(f.repo, '..', 'hook-ran')))
 })
 
-test('a branch that is checked out or committed to meanwhile stops it, with nothing moved', async () => {
-  const during = async (change: () => void) => {
-    const before = () => tips().split('\n').filter((line) => !line.includes('PROJ-1_3'))
-    const was = before()
-    let isDone = false
-    const result = await restack(runGit, f.repo, ({ phase }) => void (phase === 'rebased' && !isDone && ((isDone = true), change())), null, KEY)
-    assert.equal(result.kind === 'refused' && result.reason, 'changed')
-    assert.deepEqual(before(), was)
-  }
-  asideStack()
-  await during(() => f.worktree('PROJ-1_3'))
-  f.cleanup()
-  asideStack()
-  await during(() => f.git('update-ref', 'refs/heads/PROJ-1_3', tip('PROJ-1_1')))
-})
-
 test('it waits for a rebase of yours on one of its branches', async () => {
   clashing()
   const path = f.worktree('PROJ-1_2')

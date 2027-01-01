@@ -3,7 +3,8 @@
 // one tested function. Nothing here changes anything.
 import { isAside } from './names'
 import type { HostName, PrInfo } from './pr-host'
-import { parseStackBranch, real, resolveBase, type Git } from './stack'
+import { parseStackBranch, resolveBase, type Git } from './stack'
+import { listWorktrees } from './worktrees'
 
 /** One `<key>_<n>` branch in one repo, as git has it. */
 export type BranchFacts = {
@@ -240,7 +241,7 @@ export async function gatherRepo(
     tips.set(branch, sha)
   }
 
-  const { mainPath, byBranch } = await worktrees(run)
+  const { mainPath, byBranch } = await worktrees(git, path)
   const defaultBranch = await resolveBase(git, path)
   // Uncommitted changes, or a folder git can't read (deleted, still listed): either way, don't move it.
   const dirty = async (at: string) => {
@@ -287,19 +288,10 @@ export async function gatherRepo(
   return { name, path, mainPath, defaultBranch, prs, branches }
 }
 
-/** Every worktree of the repo by branch, and the main one's path (git lists it first). Paths are real paths. */
-export async function worktrees(run: (...args: string[]) => Promise<{ code: number; stdout: string }>) {
-  const list = await run('worktree', 'list', '--porcelain')
+/** The repo's workspaces by branch, and its main folder. */
+export async function worktrees(git: Git, repo: string) {
+  const all = await listWorktrees(git, repo)
   const byBranch = new Map<string, string>()
-  let mainPath = ''
-  let path: string | null = null
-  for (const line of list.stdout.split('\n')) {
-    if (line.startsWith('worktree ')) {
-      path = real(line.slice('worktree '.length))
-      if (!mainPath) mainPath = path
-    } else if (line.startsWith('branch refs/heads/') && path && !isAside(path)) {
-      byBranch.set(line.slice('branch refs/heads/'.length), path)
-    }
-  }
-  return { mainPath, byBranch }
+  for (const { path, branch } of all) if (branch && !isAside(path)) byBranch.set(branch, path)
+  return { mainPath: all[0]?.path ?? '', byBranch }
 }

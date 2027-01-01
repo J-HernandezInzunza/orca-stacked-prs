@@ -33,7 +33,9 @@ import {
   type RestackResult
 } from './restack'
 import { SET_BASE } from './names'
-import { discoverStack, gitMark, parseStackBranch, real, resolveBase, runGit } from './stack'
+import { finishMoves } from './move'
+import { discoverStack, gitMark, parseStackBranch, resolveBase, runGit } from './stack'
+import { real } from './worktrees'
 import { countAuthors, mergeAuthors, type StackRef } from './authors'
 import { ownership, type Claims } from './stack-list'
 
@@ -479,7 +481,7 @@ async function stackHome(orca: OrcaWorkerApi, key: string, name?: string): Promi
 async function stackWorktree(orca: OrcaWorkerApi, key: string, repo?: string): Promise<Home | Refusal> {
   const home = await stackHome(orca, key, repo)
   if ('refused' in home) return home
-  const { byBranch } = await worktrees((...args) => runGit(home.path, args))
+  const { byBranch } = await worktrees(runGit, home.path)
   const onKey = [...byBranch]
     .filter(([branch, path]) => parseStackBranch(branch)?.key === key && existsSync(path))
     .map(([, path]) => path)
@@ -506,9 +508,10 @@ async function isTerminalOpen(orca: OrcaWorkerApi, { workspaceId, terminalId }: 
   }
 }
 
-/** Removes the folders of its own (aside.ts) that a repo's stacks don't need any more. It never stops what it's done before. */
+/** Puts right what a run that was cut off left (move.ts), and removes the folders a repo's stacks don't need any more (aside.ts). It never stops what it's done before. */
 async function tidyUp(orca: OrcaWorkerApi, path: string, closed?: string): Promise<void> {
   try {
+    await finishMoves(runGit, path)
     await tidy(runGit, path, async (terminal) => terminal.terminalId !== closed && isTerminalOpen(orca, terminal))
   } catch (error) {
     orca.log(`tidy ${path}: ${error instanceof Error ? error.message : String(error)}`)
@@ -801,7 +804,8 @@ export function shellQuote(text: string): string {
 }
 
 /**
- * On a conflict, start Claude Code in a new terminal of the same workspace to redo and resolve it.
+ * On a conflict, start Claude Code in a new terminal to redo and resolve it: in the workspace the stack is checked out in, where
+ * you can see and edit what it does, or else in a folder of its own.
  * The prompt goes on its command line: Orca's agent.launch types it in "once the agent is ready"
  * and gave up on Claude Code 2.1.332 (`agent_launch_terminal_not_running_agent`), leaving it idle.
  */
@@ -810,6 +814,11 @@ async function handToAgent(orca: OrcaWorkerApi, place: Place, result: Extract<Re
   const workspaceId = isAside ? await terminalPlace(orca, place) : place.id
   if (!workspaceId) return { ...result, agentError: `No Orca workspace at ${place.path} to start Claude Code in.` }
   const { branches } = result.redo
+  const inTheWay = isAside ? null : await whyNotHere(place.path, branches)
+  if (inTheWay) return { ...result, agentError: inTheWay }
+  // Its rebases name local branches.
+  const stack = await discoverStack(runGit, place.path, parseStackBranch(branches[0])!.key)
+  if (stack.kind === 'stack') await makeLocal(runGit, place.path, stack.entries.filter((e) => !e.inDefault))
   const start = async (folder?: string) => {
     const { terminalId } = await orca.host.call('terminal.create', {
       workspaceId,
@@ -827,11 +836,17 @@ async function handToAgent(orca: OrcaWorkerApi, place: Place, result: Extract<Re
   }
 }
 
-/** Starts Claude Code in a folder of its own, with a local copy of every branch its rebases name. */
+/** What keeps Claude Code from redoing the rebases in a workspace: git rebases no branch that another one has, and nothing over uncommitted changes. */
+async function whyNotHere(path: string, branches: string[]): Promise<string | null> {
+  const stack = await discoverStack(runGit, path)
+  const elsewhere = stack.kind === 'stack' ? stack.entries.find((e) => e.worktree && branches.includes(e.branch)) : undefined
+  if (elsewhere) return `${elsewhere.branch} is also open in ${elsewhere.worktree}. Close that workspace or switch its branch, so Claude Code can rebase it.`
+  return (await checkWorkingTree(runGit, path))?.detail ?? null
+}
+
+/** Starts Claude Code in a folder of its own. */
 async function startAside(repo: string, branches: string[], start: (folder: string) => Promise<Terminal>): Promise<HandedOver> {
   const { key } = parseStackBranch(branches[0])!
-  const stack = await discoverStack(runGit, repo, key)
-  if (stack.kind === 'stack') await makeLocal(runGit, repo, stack.entries.filter((e) => !e.inDefault))
   let terminal: Terminal | undefined
   const folder = await inClaudeFolder(runGit, repo, key, `refs/heads/${branches[0]}`, async (at) => (terminal = await start(at)))
   return { ...terminal!, branches, folder }

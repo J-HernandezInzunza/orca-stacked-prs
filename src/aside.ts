@@ -1,13 +1,14 @@
-// A folder of its own to rebase a stack in when none of its branches is checked out: git rebases in a working tree, and yours
-// stay as they are. Each is a worktree under `.claude/worktrees` in the repo's main folder, which Orca leaves out of its
+// Folders of the plugin's own to rebase a stack in: git rebases in a working tree, and yours stay out of it until all of it went
+// well (move.ts). Each is a worktree under `.claude/worktrees` in the repo's main folder, which Orca leaves out of its
 // workspaces, and Claude Code's own are there too.
 //   run-<pid>-<n>   Restack's or Update's, while it runs. It's on no branch, and the branches move only once all of it went
 //                   well, so one that was cut off has changed nothing and its folder can go.
-//   claude-<key>    Claude Code's, with a conflict to resolve. It's kept until its terminal is closed and nothing is halfway.
+//   claude-<key>    Claude Code's, with a conflict to resolve in a stack that isn't checked out. It's kept until its terminal is closed and nothing is halfway.
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { ASIDE, isAside, parseStackBranch } from './names'
 import { isRebasing, type Git } from './stack'
+import { listWorktrees } from './worktrees'
 
 /** The repo's hooks are for its own folders: a post-checkout that installs packages has no business here. */
 const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'rebase.updateRefs=false']
@@ -22,7 +23,7 @@ let runs = 0
 
 /** Where one of the stack's branches is halfway through a rebase of yours: git lists that folder as on no branch meanwhile. */
 export async function whereRebasing(git: Git, repo: string, key: string): Promise<string | null> {
-  for (const path of (await folders(git, repo)).filter((path) => !isAside(path) && existsSync(path))) {
+  for (const { path } of (await listWorktrees(git, repo)).filter(({ path, branch }) => !branch && !isAside(path) && existsSync(path))) {
     const { stdout: gitDir } = await git(path, ['rev-parse', '--absolute-git-dir'])
     for (const kind of ['rebase-merge', 'rebase-apply']) {
       const head = join(gitDir, kind, 'head-name')
@@ -32,15 +33,9 @@ export async function whereRebasing(git: Git, repo: string, key: string): Promis
   return null
 }
 
-/** Every worktree of the repo, its main folder first. */
-async function folders(git: Git, repo: string): Promise<string[]> {
-  const { stdout } = await git(repo, ['worktree', 'list', '--porcelain'])
-  return stdout.split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length))
-}
-
 async function make(git: Git, repo: string, name: string, commit: string): Promise<string> {
-  const [main] = await folders(git, repo)
-  const home = join(main, ...ASIDE)
+  const [main] = await listWorktrees(git, repo)
+  const home = join(main.path, ...ASIDE)
   mkdirSync(home, { recursive: true })
   // Keeps all of it, this file too, out of the main folder's git status.
   writeFileSync(join(home, '.gitignore'), '*\n')
@@ -116,7 +111,7 @@ export async function terminalOf(git: Git, folder: string): Promise<Terminal | n
 }
 
 export async function claudeFolder(git: Git, repo: string, key: string): Promise<string | null> {
-  return (await folders(git, repo)).find((path) => isAside(path) && nameOf(path) === claudeName(key) && existsSync(path)) ?? null
+  return (await listWorktrees(git, repo)).find(({ path }) => isAside(path) && nameOf(path) === claudeName(key) && existsSync(path))?.path ?? null
 }
 
 /** Nothing in it would be lost: no rebase halfway, no changes, and every commit is on a branch. */
@@ -125,7 +120,7 @@ async function isDoneWith(git: Git, folder: string): Promise<boolean> {
   return (await git(folder, ['for-each-ref', '--count=1', '--contains', 'HEAD', 'refs/heads', 'refs/remotes'])).stdout !== ''
 }
 
-function isAlive(pid: number): boolean {
+export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
@@ -136,7 +131,7 @@ function isAlive(pid: number): boolean {
 
 /** Removes the folders nobody needs any more: of runs that were cut off, and of Claude Code's once its terminal is closed. */
 export async function tidy(git: Git, repo: string, isOpen: (terminal: Terminal) => Promise<boolean>): Promise<void> {
-  for (const path of (await folders(git, repo)).filter(isAside)) {
+  for (const { path } of (await listWorktrees(git, repo)).filter(({ path }) => isAside(path))) {
     const name = nameOf(path)
     if (running.has(name)) continue
     const pid = Number(/^run-(\d+)-/.exec(name)?.[1])
