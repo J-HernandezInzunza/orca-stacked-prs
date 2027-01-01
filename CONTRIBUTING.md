@@ -19,6 +19,7 @@ The plugin itself has no build step and no dependencies: Orca loads `src/` as it
 | Command | Does |
 |---|---|
 | `npm test` | `orca plugin test .`: every `*.test.ts(x)`; discovery tests run against real throwaway repos (`src/testing/fixture.ts`) |
+| `npm run test:random` | plays 100 random runs on throwaway stacks and says what broke a rule (see below); needs Node 24, not Orca |
 | `npm run typecheck` | `orca plugin types .`, then `tsc` |
 | `npm run check` | renders the panel once per scenario in `src/panel.check.ts` |
 | `npm run validate` | checks the manifest and the files it lists |
@@ -70,13 +71,39 @@ won't tell you.
 - `src/bitbucket.ts`: reads the stack's PRs with their CI, and retargets one, through Bitbucket Cloud's REST API.
 - `src/github.ts`: the same for GitHub, through `gh`.
 - `src/run.ts`: runs the executables the worker shells out to.
-- `src/worker.ts`: answers the panel's requests. Each names the stack by its key, and a per-repo one may name the repo; the worker reads it in that repo, else the focused folder's when it has the key, else the first of Orca's repos that does. A name no repo with the key has, or two repos share, is refused. Restack, Update and the fixes run in a worktree with one of the stack's branches checked out.
+- `src/worker.ts`: answers the panel's requests. Each names the stack by its key, and a per-repo one may name the repo; the worker reads it in that repo, else the focused folder's when it has the key, else the first of Orca's repos that does. A name no repo with the key has, or two repos share, is refused. Restack, Update and the fixes run from a worktree with one of the stack's branches checked out when there is one, and from the stack's home (`stackHome`) otherwise.
 - `src/panel.tsx`: the panel. Reloads on load, when shown again, on workspace change and on Refresh. Refresh, like a workspace's first look, fetches from origin and shows the stack as checking until the PRs read after the fetch land (Update waits for the fetch, and the base card says it's checking origin); a first look reads git before the fetch, so the stack, or the list when the workspace isn't on one, shows while it runs. The list's PRs are read alongside the fetch; after it, the list is read from git again and only stacks whose repos or branches it changed are read again, since their counts include origin's branches. Other reloads keep what's on screen until their answer does. After an action, its result shows and the buttons free once git is read again, without waiting on the PRs read after it. A workspace change follows the focus again. A stack in several repos also reads its other repos' tabs from git, and every repo's PRs for Close out.
 - `src/jira.ts`: the Jira Cloud team the Atlassian page saves, and a key's ticket link. No Node imports.
 - `src/names.ts`: the `<KEY>_<n>` name rule, shared by the worker and the panel.
 - `src/protocol.ts`: the panel/worker contract.
-- `src/testing/`: throwaway git repos (`fixture.ts`), fakes for Bitbucket's API and `gh`, and the invented machine the listing images are drawn from (`showcase.ts`).
+- `src/testing/`: throwaway git repos (`fixture.ts`), random runs on them (`random*.ts`, see below), fakes for Bitbucket's API and `gh`, and the invented machine the listing images are drawn from (`showcase.ts`).
 - `tools/shots.mjs`: regenerates `assets/` from that machine (see below).
+
+## Random runs
+
+Most tests play one story. `npm run test:random` makes stories up: a random stack, then 25 random steps in which
+you, a teammate or the plugin does something, like an amend, an edit you don't commit, a squash-merged PR, or a
+Restack that's killed halfway. After each step it checks the rules, such as:
+
+- no commit and no uncommitted change of yours is lost, and no commit of a teammate's on origin
+- the branches all move or none do
+- after a Restack each branch is on the one below it, and another Restack moves nothing
+- every workspace is still on its branch, and no temporary folder is left
+
+`npm test` plays six short ones, always the same. When a run breaks a rule, it's shortened to the steps it needs and
+ends with the command that plays just those again:
+
+```sh
+npm run test:random                          # 100 runs from a new seed, on every core
+npm run test:random -- --runs 500 --seed 1   # more, and the same ones each time
+```
+
+| File | What it does |
+|---|---|
+| `random-steps.ts` | the steps, and playing, shortening and replaying a run. A new kind of step goes here |
+| `random-stack.ts` | what you made so far, and the rules that compare it with git |
+| `random.ts` | choices that come out the same for the same seed |
+| `tools/random.mjs` | the command |
 
 ## The web panel
 

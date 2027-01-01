@@ -13,7 +13,7 @@ import { quietly, whereRebasing } from './aside'
 import { cutOffMoves, writeNote, type MovingWorkspace } from './move-notes'
 import { isAside, parseStackBranch } from './names'
 import { isRebasing, type Git } from './stack'
-import { branchIn, detachTo, ENGLISH, filesIn, firstLine, hasCommittedOn, idOf, switchTo } from './workspace'
+import { branchIn, commitSince, detachTo, ENGLISH, filesIn, firstLine, idOf, switchTo } from './workspace'
 import { listWorktrees } from './worktrees'
 
 /** `from` is null for a branch that's only on origin: it gets a local copy. */
@@ -85,7 +85,7 @@ async function goBack(git: Git, workspaces: MovingWorkspace[]): Promise<{ stuck:
     if (!existsSync(path) || (await branchIn(git, path)) || (await isRebasing(git, path))) continue
     const head = await idOf(git, path, 'HEAD')
     if (head !== to) {
-      if (!(await hasCommittedOn(git, path, to))) continue
+      if ((await commitSince(git, path, to)) !== head) continue
       // Your commit holds what's on the branch already, moved or not, so the branch can go to it.
       const ref = `refs/heads/${branch}`
       const tip = await idOf(git, path, ref)
@@ -107,6 +107,9 @@ async function attach(git: Git, path: string, branch: string, head: string): Pro
   if ((await idOf(git, path, ref)) === head) {
     // Touches no file, and needs no lock that an editor's git status could be holding.
     await git(path, ['symbolic-ref', 'HEAD', ref])
+    // One you made since `head` was read is on no branch yet.
+    const made = await commitSince(git, path, head)
+    if (made) await git(path, ['update-ref', ref, made, head])
     return null
   }
   const back = await switchTo(quietly(git), path, ['--no-guess', branch])

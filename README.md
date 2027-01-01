@@ -17,7 +17,7 @@ Small PRs get better reviews, until a fix in the first one means rebasing and fo
 branch above it. Stacked PRs does that part for you, on GitHub and Bitbucket.
 
 - **See the whole stack.** Each branch on its parent, commits ahead and behind, its PR and its CI.
-- **Restack in one click.** A fix on any branch reaches the ones above it. On a conflict every branch goes back to where it was.
+- **Restack in one click.** A fix on any branch reaches the ones above it. If anything conflicts, no branch moves.
 - **Hand conflicts to Claude Code.** It redoes the rebase in a terminal and resolves it; you check the result and push.
 - **Close out when it's merged.** Free the workspaces and delete the merged branches, here and on origin, in one pass.
 
@@ -77,7 +77,8 @@ Connect Bitbucket once, and set your Jira team to link each stack to its ticket.
 
 ## Safe by default
 
-- **Nothing is lost to a conflict.** The rebase aborts and every branch is put back.
+- **All or nothing.** The rebase happens in a temporary folder. Your branches move together once it all went well, so a conflict moves nothing, and a crash never leaves some moved and others not.
+- **Your unsaved work stays yours.** Restack and Update stop first when a branch that has to move has uncommitted changes.
 - **Restack and Update never push.** Push uses a lease on each branch, and stops if origin has commits you don't, unless you choose to overwrite them.
 - **Unmerged work is kept.** Close out keeps a branch with commits that haven't landed, unless you choose **Delete anyway**.
 - **Colleagues' stacks are protected.** Push asks first, and Close out isn't offered.
@@ -172,14 +173,14 @@ rebased, pushed, closed out or forgotten until you fix it.
   If its PR still points at the merged branch it shows **wrong target**, with **Retarget**.
 - When a PR merged into its parent branch instead of the default one, the stack offers fixes: Keep, Undo or
   Fold. Unlike Restack and Update, these can rewrite or push branches on origin.
-- It warns when a branch is checked out in another worktree, or its parent is gone and not merged.
+- It says when a branch is checked out in another worktree, and warns when its parent is gone and not merged.
 - While a build runs and the panel is in view, PRs are read again every 30 seconds.
 
 The list shows every stack with a local branch or an Orca workspace on this machine. One that's only on
 origin is left out, and one with no workspace and no commit in 30 days folds under **older stacks**.
 
-Update and Restack check branches out, so they need one of the stack's branches checked out in a workspace.
-Push and Close out don't.
+None of a stack's branches has to be checked out for Restack, Update, Push or Close out. Workspaces that are
+open on a branch Restack or Update moves get its new files.
 
 </details>
 

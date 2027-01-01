@@ -205,6 +205,23 @@ test('so does one you amend, or make before the other workspace stops it', async
   assert.equal(again.third.branch(), 'PROJ-1_3')
 })
 
+test('so does one you make right before the workspace goes back on its branch, or amend there', async () => {
+  for (const how of [['--allow-empty'], ['--amend']]) {
+    const { second } = openStack()
+    let isMade = false
+    const git: Git = async (path, args, ...rest) => {
+      const goesBack = args[0] === 'symbolic-ref' && args[2] === 'refs/heads/PROJ-1_2'
+      if (goesBack && !isMade) second.git('commit', '-q', '-m', 'just in time', ...how)
+      isMade ||= goesBack
+      return runGit(path, args, ...rest)
+    }
+    assert.equal((await restack(git, f.repo)).kind, 'done')
+    assert.equal(f.git('log', '-1', '--format=%s', 'PROJ-1_2'), 'just in time')
+    assert.deepEqual([second.branch(), second.status()], ['PROJ-1_2', ''])
+    f.cleanup()
+  }
+})
+
 test('a branch you open while it runs is brought along, or stops it when that is too late', async () => {
   const { third } = openStack()
   third.git('checkout', '-q', '--detach')

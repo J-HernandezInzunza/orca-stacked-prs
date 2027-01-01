@@ -5,6 +5,7 @@
   "scripts": {
     "typecheck": "orca plugin types . && tsc -p .",
     "test": "orca plugin test .",
+    "test:random": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/random.mjs",
     "check": "orca plugin check .",
     "validate": "orca plugin validate .",
     "shots": "node tools/shots.mjs",
