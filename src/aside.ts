@@ -10,11 +10,19 @@ import { ASIDE, isAside, parseStackBranch } from './names'
 import { isRebasing, type Git } from './stack'
 import { listWorktrees } from './worktrees'
 
+/** Git with settings of ours for one command. */
+const withConfig = (git: Git, settings: string[]): Git => (cwd, args, env, input) => git(cwd, [...settings.flatMap((setting) => ['-c', setting]), ...args], env, input)
 /** The repo's hooks are for its own folders: a post-checkout that installs packages has no business here. */
-const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'rebase.updateRefs=false']
-/** Git for one of these folders. */
-export const quietly = (git: Git): Git => (cwd, args, env) => git(cwd, [...QUIET, ...args], env)
+export const quietly = (git: Git) => withConfig(git, ['core.hooksPath=/dev/null', 'rebase.updateRefs=false'])
+/**
+ * A run's folder has no files in it but the .gitattributes, which say how to merge. A rebase needs no others until it conflicts,
+ * and then the run ends. So it's as quick in a big repo, and what the repo does to files as it checks them out (line endings,
+ * LFS, encryption) can't make them look edited.
+ */
+const withoutFiles = (git: Git) => withConfig(quietly(git), ['core.sparseCheckout=true', 'core.sparseCheckoutCone=false', 'index.sparse=false'])
+const KEPT = '.gitattributes\n'
 
+const gitDirOf = async (git: Git, folder: string) => (await git(folder, ['rev-parse', '--absolute-git-dir'])).stdout
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 const claudeName = (key: string) => `claude-${key}`
 /** The runs of this process that are still at it. */
@@ -24,7 +32,7 @@ let runs = 0
 /** Where one of the stack's branches is halfway through a rebase of yours: git lists that folder as on no branch meanwhile. */
 export async function whereRebasing(git: Git, repo: string, key: string): Promise<string | null> {
   for (const { path } of (await listWorktrees(git, repo)).filter(({ path, branch }) => !branch && !isAside(path) && existsSync(path))) {
-    const { stdout: gitDir } = await git(path, ['rev-parse', '--absolute-git-dir'])
+    const gitDir = await gitDirOf(git, path)
     for (const kind of ['rebase-merge', 'rebase-apply']) {
       const head = join(gitDir, kind, 'head-name')
       if (existsSync(head) && parseStackBranch(readFileSync(head, 'utf8').trim().replace('refs/heads/', ''))?.key === key) return path
@@ -33,17 +41,27 @@ export async function whereRebasing(git: Git, repo: string, key: string): Promis
   return null
 }
 
-async function make(git: Git, repo: string, name: string, commit: string): Promise<string> {
+async function make(git: Git, repo: string, name: string, commit: string, { isEmpty = false } = {}): Promise<string> {
   const [main] = await listWorktrees(git, repo)
   const home = join(main.path, ...ASIDE)
   mkdirSync(home, { recursive: true })
   // Keeps all of it, this file too, out of the main folder's git status.
   writeFileSync(join(home, '.gitignore'), '*\n')
   const path = join(realpathSync(home), name)
-  const made = await quietly(git)(repo, ['worktree', 'add', '-q', '--detach', path, commit])
-  if (made.code === 0) return path
+  const made = await quietly(git)(repo, ['worktree', 'add', '-q', '--detach', ...(isEmpty ? ['--no-checkout'] : []), path, commit])
+  if (made.code === 0) {
+    if (isEmpty) await fillIndex(git, path)
+    return path
+  }
   await remove(git, repo, path)
   throw new Error(`Couldn't make a folder to rebase in: ${made.stderr || path}`)
+}
+
+async function fillIndex(git: Git, folder: string): Promise<void> {
+  const info = join(await gitDirOf(git, folder), 'info')
+  mkdirSync(info, { recursive: true })
+  writeFileSync(join(info, 'sparse-checkout'), KEPT)
+  await withoutFiles(git)(folder, ['read-tree', '-m', '-u', 'HEAD'])
 }
 
 /** Takes the folders above it too, when nothing else is in them. */
@@ -63,14 +81,14 @@ async function remove(git: Git, repo: string, path: string): Promise<void> {
   }
 }
 
-/** Does `work` in a folder at `commit`, which is gone again after. */
-export async function inRunFolder<T>(git: Git, repo: string, commit: string, work: (folder: string) => Promise<T>): Promise<T> {
+/** Does `work` with a git that runs in a folder at `commit`, which is gone again after. */
+export async function inRunFolder<T>(git: Git, repo: string, commit: string, work: (run: (...args: string[]) => ReturnType<Git>) => Promise<T>): Promise<T> {
   const name = `run-${process.pid}-${++runs}`
   running.add(name)
   try {
-    const folder = await make(git, repo, name, commit)
+    const folder = await make(git, repo, name, commit, { isEmpty: true })
     try {
-      return await work(folder)
+      return await work((...args) => withoutFiles(git)(folder, args))
     } finally {
       await remove(git, repo, folder)
     }
@@ -81,7 +99,7 @@ export async function inRunFolder<T>(git: Git, repo: string, commit: string, wor
 
 /** Claude Code's terminal, kept in git's own folder for the worktree, so it goes with it. */
 export type Terminal = { workspaceId: string; terminalId: string }
-const noteIn = async (git: Git, folder: string) => join((await git(folder, ['rev-parse', '--absolute-git-dir'])).stdout, 'stacked-prs-terminal')
+const noteIn = async (git: Git, folder: string) => join(await gitDirOf(git, folder), 'stacked-prs-terminal')
 
 /** Makes Claude Code's folder for a stack, and starts it there. */
 export async function inClaudeFolder(git: Git, repo: string, key: string, commit: string, start: (folder: string) => Promise<Terminal>): Promise<string> {

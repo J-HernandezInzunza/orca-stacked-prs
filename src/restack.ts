@@ -7,10 +7,12 @@ import { isAbsolute, join } from 'node:path'
 import { isAside, parseStackBranch, SET_BASE } from './names'
 import type { PrInfo } from './pr-host'
 import type { PrsView } from './protocol'
-import { inRunFolder, quietly, whereRebasing } from './aside'
+import { inRunFolder, whereRebasing } from './aside'
+import { deleteLocal, deleteOrigin } from './cleanup'
 import { moveBranches } from './move'
 import { commitsOnlyIn, discoverStack, forkPoint, type Git, type KeyedStack, type StackEntry } from './stack'
 import { foldable, parentLost } from './tree'
+import { idOf, switchBranch } from './workspace'
 import { listWorktrees, real } from './worktrees'
 
 export type RestackRefusal =
@@ -25,6 +27,8 @@ export type RestackRefusal =
   | 'fetch-failed'
   /** A branch moved while the stack was rebased, or something in a workspace on it was in the way. */
   | 'changed'
+  /** Git stopped for something other than a conflict. */
+  | 'git-failed'
   /** Claude Code's folder for the stack is still there: with something halfway in it, or with its terminal open. */
   | 'left-halfway'
   | 'claude-there'
@@ -91,8 +95,6 @@ export type ProgressEvent = {
 export type OnProgress = (event: ProgressEvent) => void
 const silent: OnProgress = () => {}
 
-const idOf = async (git: Git, repo: string, ref: string) => (await git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).stdout
-
 const names = (entries: StackEntry[]) => entries.map((e) => e.branch).join(', ')
 
 async function rebaseInProgress(git: Git, repo: string): Promise<boolean> {
@@ -126,8 +128,12 @@ async function checkWorkspaces(git: Git, repo: string, entries: StackEntry[]): P
   const halfway = await whereRebasing(git, repo, key)
   if (halfway) return { kind: 'refused', reason: 'rebase-in-progress', detail: `A rebase of ${key} is in progress in ${halfway}. Finish or abort it first.` }
   const dirty: string[] = []
+  const seen = new Map<string, string>()
   for (const { path, branch } of await listWorktrees(git, repo)) {
-    if (isAside(path) || !entries.some((e) => e.branch === branch)) continue
+    if (isAside(path) || !branch || !entries.some((e) => e.branch === branch)) continue
+    const other = seen.get(branch)
+    if (other) return { kind: 'refused', reason: 'other-worktree', detail: `${branch} is checked out in both ${other} and ${path}. Switch one of them to another branch first.` }
+    seen.set(branch, path)
     if (!existsSync(path)) return { kind: 'refused', reason: 'other-worktree', detail: `${branch} is checked out in ${path}, which isn't there. If it's gone for good, run git worktree prune.` }
     if ((await git(path, ['status', '--porcelain'])).stdout) dirty.push(path)
   }
@@ -223,44 +229,58 @@ async function planSteps(
 
 const ontoRef = (onto: string) => (onto.startsWith('origin/') ? `refs/remotes/${onto}` : `refs/heads/${onto}`)
 
-/**
- * Runs `steps` in a folder of the plugin's own, skipping a branch already on its target. Nothing of yours moves until every
- * rebase went well. Then all the branches do, with your workspaces on them (move.ts). `current` is for a conflict's `redo`.
- */
-async function rebase(git: Git, repo: string, steps: RebaseStep[], entries: StackEntry[], current: string | null, onProgress: OnProgress): Promise<RestackResult> {
-  const refused = await checkWorkspaces(git, repo, entries.filter((e) => steps.some((s) => s.branch === e.branch)))
-  if (refused) return refused
-  const quiet = quietly(git)
-  const before = new Map<string, string>()
-  for (const entry of entries) before.set(entry.branch, await idOf(git, repo, refOf(entry)))
-  const after = new Map<string, string>()
-  const fail = (branches: string[], message: string) => branches.forEach((branch) => onProgress({ branch, phase: 'failed', message }))
+/** Branch → commit. */
+type Tips = Map<string, string>
+type Stopped = { branch: string; isConflict: boolean; detail: string }
 
-  const conflict = await inRunFolder(git, repo, before.get(steps[0].branch)!, async (folder): Promise<RestackResult | null> => {
+/** Runs `steps` in a folder of the plugin's own, skipping a branch already on its target. It moves no branch: `after` says where they go. */
+async function rebaseAside(git: Git, repo: string, steps: RebaseStep[], before: Tips, onProgress: OnProgress): Promise<{ after: Tips; stopped?: Stopped }> {
+  const after: Tips = new Map()
+  return inRunFolder(git, repo, before.get(steps[0].branch)!, async (run) => {
     for (const { branch, onto, upstream } of steps) {
       const from = before.get(branch)!
       const target = after.get(onto) ?? before.get(onto) ?? (await idOf(git, repo, ontoRef(onto)))
       if ((await git(repo, ['merge-base', '--is-ancestor', target, from])).code === 0) continue
       onProgress({ branch, phase: 'rebasing', from: from.slice(0, 7) })
-      const rebased = await quiet(folder, ['rebase', '-q', ...(upstream ? ['--onto', target, upstream, from] : [target, from])])
+      const rebased = await run('rebase', '-q', '--merge', ...(upstream ? ['--onto', target, upstream, from] : [target, from]))
       if (rebased.code !== 0) {
-        fail([...after.keys(), branch], 'conflict; nothing was moved')
-        return { kind: 'conflict', detail: rebased.stderr || rebased.stdout, redo: { branches: steps.map((s) => s.branch), steps, current } }
+        // Git also stops when it can't sign a commit, say: nothing for anyone to resolve.
+        const isConflict = (await run('ls-files', '--unmerged')).stdout !== ''
+        return { after, stopped: { branch, isConflict, detail: rebased.stderr || rebased.stdout } }
       }
-      const to = await idOf(git, folder, 'HEAD')
+      const to = (await run('rev-parse', 'HEAD')).stdout
       if (to === from) continue
       after.set(branch, to)
       onProgress({ branch, phase: 'rebased', from: from.slice(0, 7), to: to.slice(0, 7) })
     }
-    return null
+    return { after }
   })
-  if (conflict) return conflict
+}
+
+/**
+ * Nothing of yours moves until every rebase went well. Then all the branches do, with your workspaces on them (move.ts).
+ * `current` is for a conflict's `redo`.
+ */
+async function rebase(git: Git, repo: string, steps: RebaseStep[], entries: StackEntry[], current: string | null, onProgress: OnProgress): Promise<RestackResult> {
+  const refused = await checkWorkspaces(git, repo, entries.filter((e) => steps.some((s) => s.branch === e.branch)))
+  if (refused) return refused
+  const before: Tips = new Map()
+  for (const entry of entries) before.set(entry.branch, await idOf(git, repo, refOf(entry)))
+
+  const { after, stopped } = await rebaseAside(git, repo, steps, before, onProgress)
+  const fail = (branches: string[], message: string) => branches.forEach((branch) => onProgress({ branch, phase: 'failed', message }))
+  if (stopped) {
+    const { branch, isConflict, detail } = stopped
+    fail([...after.keys(), branch], `${isConflict ? 'conflict' : 'git failed'}; nothing was moved`)
+    if (isConflict) return { kind: 'conflict', detail, redo: { branches: steps.map((s) => s.branch), steps, current } }
+    return { kind: 'refused', reason: 'git-failed', detail: `Git couldn't rebase ${branch}: ${detail} No branch was moved.` }
+  }
 
   const moves = entries.filter((e) => after.has(e.branch)).map(({ branch, local }) => ({ branch, from: local ? before.get(branch)! : null, to: after.get(branch)! }))
   const problem = await moveBranches(git, repo, moves)
   if (!problem) return { kind: 'done', moved: moves.map((m) => m.branch) }
   fail([...after.keys()], problem)
-  return { kind: 'refused', reason: 'changed', detail: `${problem} No branch was moved.` }
+  return { kind: 'refused', reason: 'changed', detail: problem }
 }
 
 /** Copies here of the branches that are only on origin: `git rebase` moves a local one. */
@@ -475,6 +495,23 @@ async function checkLeaving(git: Git, repo: string, { stack, entry }: Found, par
   return refused && { ok: false, message: refused.detail }
 }
 
+/** Takes `entry` out of the stack, here and on origin, once `parent` has all of it. Null when it went well. */
+async function removeMerged(git: Git, repo: string, { stack, entry }: Found, parent: StackEntry): Promise<FixResult | null> {
+  const { branch } = entry
+  const tip = await idOf(git, repo, `refs/heads/${branch}`)
+  const isInParent = (await git(repo, ['merge-base', '--is-ancestor', tip, `refs/heads/${parent.branch}`])).code === 0
+  if (!isInParent) return { ok: false, message: `${branch} has commits that ${parent.branch} doesn't, so it was kept.` }
+  const problem = stack.current === branch ? await switchBranch(git, repo, parent.branch) : null
+  if (problem) return { ok: false, message: problem }
+  if (entry.onOrigin) {
+    const seen = await idOf(git, repo, `refs/remotes/origin/${branch}`)
+    const deleted = await deleteOrigin(git, repo, branch, seen)
+    if (!deleted.ok) return deleted
+  }
+  const deleted = await deleteLocal(git, repo, branch, tip)
+  return deleted.ok ? null : deleted
+}
+
 /** Moves local `branch` to origin's tip; only a fast-forward, so nothing local is lost. */
 async function fastForward(git: Git, repo: string, entry: StackEntry): Promise<FixResult | null> {
   const refused = await checkWorkspaces(git, repo, [entry])
@@ -496,20 +533,11 @@ async function fastForward(git: Git, repo: string, entry: StackEntry): Promise<F
 export async function keepMerge(git: Git, repo: string, branch: string): Promise<FixResult> {
   const found = await mergedPair(git, repo, branch)
   if ('ok' in found) return found
-  const { stack, entry, parent } = found
+  const { parent } = found
   const failed = (await checkLeaving(git, repo, found, parent)) ?? (await fastForward(git, repo, parent))
   if (failed) return failed
-  if (stack.current === branch) {
-    const left = await git(repo, ['checkout', '-q', parent.branch])
-    if (left.code !== 0) return { ok: false, message: left.stderr || `couldn't check out ${parent.branch}` }
-  }
-  if (entry.onOrigin) {
-    const seen = (await git(repo, ['rev-parse', `refs/remotes/origin/${branch}`])).stdout
-    const deleted = await git(repo, ['push', '--porcelain', `--force-with-lease=refs/heads/${branch}:${seen}`, 'origin', `:refs/heads/${branch}`])
-    if (deleted.code !== 0) return { ok: false, message: deleted.stderr || `couldn't delete ${branch} on origin` }
-  }
-  const dropped = await git(repo, ['branch', '-q', '-D', branch])
-  if (dropped.code !== 0) return { ok: false, message: dropped.stderr || `couldn't delete ${branch}` }
+  const kept = await removeMerged(git, repo, found, parent)
+  if (kept) return kept
   return {
     ok: true,
     detail: `${parent.branch} now has ${branch} in it, and ${branch} is gone. Restack to put the branches above on ${parent.branch}, then Push.`
@@ -581,8 +609,8 @@ export async function foldMerge(git: Git, repo: string, branch: string, prs: Prs
     return { ok: false, message: `${parent.branch} differs from origin. Push it or take origin's first.` }
   }
   if (entry.originOnly.length) return { ok: false, message: `Origin's ${branch} has ${entry.originOnly.join(', ')}, which yours doesn't.` }
-  const branchRef = `refs/heads/${branch}`
-  if ((await git(repo, ['merge-base', '--is-ancestor', `refs/heads/${parent.branch}`, branchRef])).code !== 0) {
+  const tip = await idOf(git, repo, `refs/heads/${branch}`)
+  if ((await git(repo, ['merge-base', '--is-ancestor', `refs/heads/${parent.branch}`, tip])).code !== 0) {
     return { ok: false, message: `${branch} isn't on ${parent.branch} any more. Restack first.` }
   }
 
@@ -592,19 +620,12 @@ export async function foldMerge(git: Git, repo: string, branch: string, prs: Prs
     '--porcelain',
     `--force-with-lease=refs/heads/${parent.branch}:${originParent}`,
     'origin',
-    `${branchRef}:refs/heads/${parent.branch}`
+    `${tip}:refs/heads/${parent.branch}`
   ])
   if (pushed.code !== 0) return { ok: false, message: `${parent.branch}: ${pushed.stderr || pushed.stdout}` }
-  const problem = await moveBranches(git, repo, [{ branch: parent.branch, from: originParent, to: await idOf(git, repo, branchRef) }])
+  const problem = await moveBranches(git, repo, [{ branch: parent.branch, from: originParent, to: tip }])
   if (problem) return { ok: false, message: problem }
-  // The same commit by now, so no file changes.
-  if (stack.current === branch) await git(repo, ['checkout', '-q', parent.branch])
-  if (entry.onOrigin) {
-    const seen = (await git(repo, ['rev-parse', `refs/remotes/origin/${branch}`])).stdout
-    const deleted = await git(repo, ['push', '--porcelain', `--force-with-lease=refs/heads/${branch}:${seen}`, 'origin', `:refs/heads/${branch}`])
-    if (deleted.code !== 0) return { ok: false, message: deleted.stderr || `couldn't delete ${branch} on origin` }
-  }
-  const dropped = await git(repo, ['branch', '-q', '-D', branch])
-  if (dropped.code !== 0) return { ok: false, message: dropped.stderr || `couldn't delete ${branch}` }
+  const kept = await removeMerged(git, repo, found, parent)
+  if (kept) return kept
   return { ok: true, detail: `${parent.branch} has ${branch} in it again, and ${branch} is gone. The branches above sit on ${parent.branch}.` }
 }

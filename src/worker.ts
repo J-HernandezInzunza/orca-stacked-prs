@@ -81,9 +81,15 @@ async function stackTicket(orca: OrcaWorkerApi, key: string): Promise<string | n
 async function focusedStack(orca: OrcaWorkerApi): Promise<StackView> {
   const folder = await focusedFolder(orca)
   if (!('path' in folder)) return folder
-  const stack = await discoverStack(runGit, folder.path)
+  let stack = await discoverStack(runGit, folder.path)
+  // On no branch is how a run that was cut off leaves it.
+  const isDetached = stack.kind === 'none' && stack.reason === 'detached'
+  const tidied = tidyUp(orca, folder.path)
+  if (isDetached) {
+    await tidied
+    stack = await discoverStack(runGit, folder.path)
+  }
   if (stack.kind !== 'stack') return stack
-  void tidyUp(orca, folder.path)
   const home = await stackHome(orca, stack.key)
   const where = 'refused' in home ? { repo: basename(folder.path), repos: [basename(folder.path)] } : { repo: home.repo, repos: home.repos }
   return { ...stack, ...where, ticketUrl: await stackTicket(orca, stack.key), authors: (await stackAuthors(orca, stack.key, folder.path)).authors }
