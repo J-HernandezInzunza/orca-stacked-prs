@@ -7,7 +7,7 @@ import type { Stack } from './loader'
 import { behindBase, offParent } from './next-step'
 import { askBeforePush, fixResult, pushResult, restackResult, retargetResult, type RepairStep, type Result, type Step } from './result'
 
-export type Action = 'restack' | 'push' | 'update' | 'take-origin' | 'repair'
+export type Action = 'restack' | 'push' | 'update' | 'take-origin' | 'repair' | 'give-up'
 
 /** What's going on in one workspace. */
 export type Activity = {
@@ -31,6 +31,8 @@ export type RunnerDeps = {
   retarget(target: Target & { branch: string }): Promise<RetargetResult>
   /** Redoes it, and starts Claude Code on the conflict. */
   resolve(target: Target & { action: 'restack' | 'update' }): Promise<RestackResult>
+  /** Undoes what Claude Code left halfway; says why if it couldn't. */
+  giveUp(target: Target): Promise<{ message: string | null }>
   /** Claude Code was started. */
   follow(workspace: string | null, stack: Stack, agent: HandedOver): void
   /** The commits' authors to ask about before a push, or null when the stack is yours. */
@@ -52,6 +54,15 @@ export function createRunner(deps: RunnerDeps) {
     deps.show()
   }
 
+  function tell(workspace: string | null, key: string, result: Result): void {
+    if (activityIn(workspace).running) return
+    change(workspace, { key, result })
+    fadeBrief(workspace, result)
+  }
+  function fadeBrief(workspace: string | null, result: Result | null): void {
+    if (result?.isBrief) setTimeout(() => activityIn(workspace).result === result && change(workspace, { result: null }), pace.briefMs)
+  }
+
   async function run(workspace: string | null, stack: Stack, action: Action, work: () => Promise<Result | null>, repair: RepairStep | null = null): Promise<void> {
     if (activityIn(workspace).running) return
     const release = deps.hold(workspace)
@@ -61,7 +72,7 @@ export function createRunner(deps: RunnerDeps) {
     await release()
     if (result?.agent) deps.follow(workspace, stack, result.agent)
     change(workspace, { running: null, repair: null, progress: {}, result: result?.agent ? null : result })
-    if (result?.isBrief) setTimeout(() => activityIn(workspace).result === result && change(workspace, { result: null }), pace.briefMs)
+    fadeBrief(workspace, result)
   }
 
   function start(workspace: string | null, stack: Stack, step: Step): Promise<unknown> {
@@ -100,6 +111,11 @@ export function createRunner(deps: RunnerDeps) {
         const { action } = step
         return run(workspace, stack, action, async () => restackResult(action, await deps.resolve({ ...target, action }), base))
       }
+      case 'give-up':
+        return run(workspace, stack, 'give-up', async () => {
+          const { message } = await deps.giveUp(target)
+          return message === null ? null : { tone: 'danger', title: FAILED['give-up'], lines: [message], choices: [] }
+        })
       case 'dismiss':
         change(workspace, { result: null })
     }
@@ -109,6 +125,8 @@ export function createRunner(deps: RunnerDeps) {
   return {
     activityIn,
     start,
+    /** Says something in an action's place. */
+    say: (workspace: string | null, { key }: Stack, result: Result) => tell(workspace, key, result),
     /** The Push button: asks first when the branches aren't only yours. */
     async push(workspace: string | null, stack: Stack): Promise<void> {
       const authors = await deps.othersOn(stack)
@@ -125,7 +143,7 @@ export function createRunner(deps: RunnerDeps) {
   }
 }
 
-const FAILED: Record<Action, string> = { restack: 'Restack failed', push: 'Push failed', update: 'Update failed', 'take-origin': "Couldn't take origin's", repair: "That didn't work" }
+const FAILED: Record<Action, string> = { restack: 'Restack failed', push: 'Push failed', update: 'Update failed', 'take-origin': "Couldn't take origin's", repair: "That didn't work", 'give-up': "Couldn't undo it" }
 
 function failure(action: Action, error: unknown): Result {
   return { tone: 'danger', title: FAILED[action], lines: [error instanceof Error ? error.message : String(error)], choices: [] }

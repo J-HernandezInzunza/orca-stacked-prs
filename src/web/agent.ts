@@ -5,7 +5,7 @@ import { parseStackBranch } from '../names'
 import type { StackView } from '../protocol'
 import type { HandedOver } from '../restack'
 import type { Stack } from './loader'
-import type { Choice, Result, Step } from './result'
+import { GIVE_UP, GIVING_UP, type Choice, type Result, type Step } from './result'
 
 /** What Orca calls the state of an agent. `done` is only about its turn: git says whether the stack is. */
 export type OrcaState = 'working' | 'blocked' | 'waiting' | 'done'
@@ -29,7 +29,9 @@ export type AgentDeps = {
   /** Whether its terminal is still there, and Orca's state for it if it has one. */
   ask(target: { key: string; repo?: string; terminalId: string; workspaceId?: string }): Promise<{ alive: boolean; state?: OrcaState }>
   showTerminal(terminalId: string): Promise<unknown>
-  closeTerminal(terminalId: string): Promise<unknown>
+  closeTerminal(target: { terminalId: string; key?: string; repo?: string }): Promise<unknown>
+  /** Undoes what it left halfway in its own folder. */
+  giveUp(target: { key: string; repo?: string }): Promise<{ message: string | null }>
   /** It got further, so its stack may have changed too. */
   changed(): void
   show(): void
@@ -118,6 +120,11 @@ export function createFollower(deps: AgentDeps) {
       if (state === 'waiting' || state === 'blocked') put(place, { ...agents[place], state: 'waiting', note: undefined })
       else void tryCheck(agents[place], { orca: state })
     },
+    /** Says again what was put away. */
+    tell(agent: Agent): void {
+      putAway.delete(agent.terminalId)
+      deps.show()
+    },
     async choose(agent: Agent, step: Step): Promise<void> {
       const forget = () => {
         const place = placeOf(agent.terminalId)
@@ -125,8 +132,14 @@ export function createFollower(deps: AgentDeps) {
       }
       if (step.does === 'show-terminal') await deps.showTerminal(agent.terminalId)
       else if (step.does === 'check-agent') await tryCheck(agent, { isAsked: true })
-      else if (step.does === 'close-agent') await deps.closeTerminal(agent.terminalId).then(forget)
-      else if (step.does === 'dismiss' && isAtWork(agent)) {
+      else if (step.does === 'close-agent') await deps.closeTerminal({ terminalId: agent.terminalId, key: keyOf(agent), repo: agent.repo }).then(forget)
+      else if (step.does === 'give-up') {
+        const { message } = await deps.giveUp({ key: keyOf(agent)!, repo: agent.repo })
+        const place = placeOf(agent.terminalId)
+        if (message === null) forget()
+        else if (place !== undefined) put(place, { ...agents[place], note: message })
+        deps.changed()
+      } else if (step.does === 'dismiss' && isAtWork(agent)) {
         putAway.set(agent.terminalId, agent.state)
         deps.show()
       } else if (step.does === 'dismiss') forget()
@@ -188,7 +201,7 @@ const SAYS: Record<Agent['state'], (branches: string, agent: Agent) => Result> =
     choices: [SHOW, CHECK]
   }),
   waiting: (branches) => ({ tone: 'warning', title: 'Claude Code needs you', lines: [`It stopped to ask about ${branches}.`, 'Answer it in its terminal.'], choices: [SHOW] }),
-  stopped: (branches, { isGone }) => ({
+  stopped: (branches, { isGone, folder, note }) => isGone && folder ? { tone: 'warning', title: 'Claude Code stopped halfway', lines: [`Still not on the one below: ${branches}. Its terminal is closed.`, note ?? GIVING_UP], choices: [GIVE_UP, CHECK] } : ({
     tone: 'warning',
     title: 'Claude Code stopped halfway',
     lines: [

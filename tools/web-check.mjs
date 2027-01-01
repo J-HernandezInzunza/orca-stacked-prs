@@ -310,6 +310,25 @@ const CASES = {
     await p.settle()
     await p.expect(`details.size === 1`, "what's beside the states to stay the same all along")
   },
+  "A stack that isn't checked out: Restack, Push, and why not": async (p) => {
+    const says = (title) => p.expect(`!document.querySelector('#result').inert && document.querySelector('#result h2').textContent === '${title}'`, title)
+    await p.open(`${STACK}&twists=not-checked-out`)
+    await p.settle()
+    await p.expect(`!document.querySelector('.is-current') && !document.querySelector('#actions [data-action="restack"]').ariaDisabled`, 'nowhere to be, and Restack to be ready')
+    await p.press('restack')
+    await p.settle()
+    await says('Restacked')
+    await p.press('restack')
+    await sleep(600)
+    await says('Nothing to restack')
+    await p.press('push')
+    await p.settle()
+    await p.press('push')
+    await sleep(600)
+    await says('Nothing to push')
+    await p.expect(FITS, 'it to fit')
+    await p.expect(`document.activeElement.dataset.action === 'push'`, 'the focus to stay')
+  },
   'A Restack with the branch open': async (p) => {
     const line = (term) => p.js(`[...document.querySelectorAll('.more.is-open dt')].find((dt) => dt.textContent === '${term}').nextElementSibling.textContent`)
     await p.open(STACK)

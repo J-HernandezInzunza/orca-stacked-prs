@@ -4,8 +4,8 @@
 import { ownership, type Claims } from '../stack-list'
 import { createAccounts } from './accounts'
 import { accountsPageOf } from './accounts-page'
-import { createFollower, type Agents } from './agent'
-import { roomFor } from './buttons'
+import { createFollower, whyWait, type Agents } from './agent'
+import { roomFor, sayWhy, type ButtonAction } from './buttons'
 import { createCloser } from './closer'
 import { closingPageOf, REMOVE } from './closing-page'
 import { listPageOf } from './list-page'
@@ -128,6 +128,10 @@ function runClosing({ key, repo }: { key: string; repo: string }): void {
 }
 
 /** Does something with the stack on screen, if there is one. */
+const shownButton = (action: ButtonAction) => {
+  const { buttons } = page()
+  return Array.isArray(buttons) ? buttons.find((button) => button.action === action) : undefined
+}
 const withStack = (act: (stack: Stack) => unknown) => loaded.view?.kind === 'stack' && act(loaded.view)
 
 const runner = createRunner({
@@ -137,6 +141,7 @@ const runner = createRunner({
   retarget: (target) => orca.plugin.request('pr.retarget', target, LONGEST),
   fix: (target) => orca.plugin.request('stack.fix', target, LONGEST),
   resolve: (target) => orca.plugin.request('agent.resolve', target, LONGEST),
+  giveUp: (target) => orca.plugin.request('agent.giveUp', target, LONGEST),
   follow: (where, stack, agent) => follower.follow(where, stack, agent),
   othersOn: async (stack) => (ownership(stack, await readClaims()) === 'mine' ? null : (stack.authors ?? null)),
   hold: (where) => loader.hold(where),
@@ -150,7 +155,8 @@ const follower = createFollower({
   isClean: async (target) => (await orca.plugin.request('repo.clean', target)).clean,
   ask: (target) => orca.plugin.request('agent.alive', target),
   showTerminal: (terminalId) => orca.plugin.request('agent.focus', { terminalId }),
-  closeTerminal: (terminalId) => orca.plugin.request('agent.close', { terminalId }),
+  closeTerminal: (target) => orca.plugin.request('agent.close', target),
+  giveUp: (target) => orca.plugin.request('agent.giveUp', target, LONGEST),
   changed: () => at !== CLOSING && loader.focus(followed()),
   show: () => draw()
 })
@@ -195,7 +201,12 @@ const view = createView({
     else if (action === 'list') go(LIST)
     else if (action === 'back') go(at === ACCOUNTS ? beforeAccounts : beforeClosing)
     else withStack((stack) => {
-      if (action === 'close-out') closeOut(stack)
+      const button = shownButton(action)
+      const agent = follower.on(stack)
+      if (button?.blocked && agent && whyWait(agent)) follower.tell(agent)
+      else if (button?.blocked && !button.hasWayOn) runner.say(workspace(), stack, sayWhy(button))
+      else if (button?.blocked) void runner.start(workspace(), stack, { does: 'push' })
+      else if (action === 'close-out') closeOut(stack)
       else if (action === 'push') void runner.push(workspace(), stack)
       else void runner.start(workspace(), stack, { does: action })
     })

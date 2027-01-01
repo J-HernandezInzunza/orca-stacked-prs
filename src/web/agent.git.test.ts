@@ -1,7 +1,7 @@
 // Follows a hand-off through the real worker, on a throwaway git repo with a real conflict. Orca and Claude Code are
 // stand-ins: the test does the rebase the worker asked Claude Code for.
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { makeFixture, type Fixture } from '../testing/fixture'
@@ -21,10 +21,14 @@ afterEach(async () => {
   f?.cleanup()
 })
 
-/** PROJ-1 with its lowest branch moved on, so that its second one changes the same line. The page has just handed it over. */
-async function handOver() {
+/**
+ * PROJ-1 with its lowest branch moved on, so that its second one changes the same line. The page has just handed it over. With
+ * `isAside`, develop is checked out, so Claude Code gets a folder of its own.
+ */
+async function handOver({ isAside = false } = {}) {
   f = makeFixture()
-  const line = (text: string) => writeFileSync(join(f.repo, 'tax.txt'), `${text}\n`)
+  let at = f.repo
+  const line = (text: string) => writeFileSync(join(at, 'tax.txt'), `${text}\n`)
   const commit = (message: string) => f.git('add', '-A') + f.git('commit', '-q', '-m', message)
   line('10%')
   commit('Start')
@@ -37,7 +41,8 @@ async function handOver() {
   f.git('checkout', '-q', 'PROJ-1_1')
   line('13%')
   commit('One, again')
-  f.git('checkout', '-q', 'PROJ-1_2')
+  const checkedOut = isAside ? 'develop' : 'PROJ-1_2'
+  f.git('checkout', '-q', checkedOut)
 
   const bin = join(dirname(f.repo), 'bin')
   mkdirSync(bin)
@@ -46,13 +51,14 @@ async function handOver() {
   process.env.PATH = `${bin}:${path}`
 
   const orca = { state: 'working' as OrcaState, terminals: [{ id: 'term-1', title: 'Claude Code' }] }
-  const workspace = { id: 'ws-1', kind: 'worktree', name: 'repo', path: f.repo, branch: 'PROJ-1_2', hostId: 'local' }
+  const workspace = { id: 'ws-1', kind: 'worktree', name: 'repo', path: f.repo, branch: checkedOut, hostId: 'local' }
   const host = mockHost({
     capabilities: ['workspace:read', 'workspace:write', 'agent:read', 'terminal:send', 'settings:own', 'storage:own', 'secrets:own'],
     results: {
-      'workspace.readContext': { workspaceId: 'ws-1', branch: 'PROJ-1_2', displayName: 'repo', terminals: [] },
+      'workspace.readContext': { workspaceId: 'ws-1', branch: checkedOut, displayName: 'repo', terminals: [] },
       'workspace.list': { workspaces: [workspace], truncated: false },
       'terminal.create': { terminalId: 'term-1' },
+      'terminal.close': () => ((orca.terminals = []), {}),
       'terminal.list': () => ({ terminals: orca.terminals, truncated: false }),
       'agents.list': () => ({ agents: [{ terminalId: 'term-1', title: null, agent: 'claude', state: orca.state, stateStartedAt: 0 }] })
     }
@@ -69,7 +75,8 @@ async function handOver() {
     isClean: async (target) => (await worker.request('repo.clean', target)).clean,
     ask: (target) => worker.request('agent.alive', target),
     showTerminal: async () => {},
-    closeTerminal: async () => {},
+    closeTerminal: (target) => worker.request('agent.close', target),
+    giveUp: (target) => worker.request('agent.giveUp', target),
     changed: () => {},
     show: () => {}
   })
@@ -82,6 +89,7 @@ async function handOver() {
     push: never,
     fix: never,
     retarget: never,
+    giveUp: never,
     othersOn: async () => null,
     hold: () => async () => {},
     show: () => {}
@@ -94,15 +102,23 @@ async function handOver() {
 
   const [{ command }] = host.callsOf('terminal.create') as { command: string }[]
   const [rebase] = command.match(/git rebase --onto .+/)!
+  const folder = command.match(/^cd '(.+?)' && /)?.[1]
+  at = folder ?? f.repo
+  const gitThere = (...args: string[]) => f.git('-C', at, ...args)
   return {
     orca,
     follower,
+    folder,
+    command,
+    choose: (does: 'close-agent' | 'give-up') => follower.choose(follower.on(stack)!, { does }),
+    restack: () => worker.request('stack.restack', { key: 'PROJ-1' }),
+    readStack,
     /** Does what Claude Code was asked to, up to its conflict. */
-    startRebase: () => assert.throws(() => execFileSync('sh', ['-c', rebase], { cwd: f.repo, stdio: 'pipe' })),
+    startRebase: () => assert.throws(() => execFileSync('sh', ['-c', rebase], { cwd: at, stdio: 'pipe' })),
     finishRebase() {
       line('14%')
-      f.git('add', '-A')
-      f.git('-c', 'core.editor=true', 'rebase', '--continue')
+      gitThere('add', '-A')
+      gitThere('-c', 'core.editor=true', 'rebase', '--continue')
     },
     async look() {
       await follower.look(await readStack())
@@ -129,4 +145,39 @@ test('a terminal closed halfway leaves it stopped, and says so', async () => {
   startRebase()
   orca.terminals = []
   assert.equal(await look(), 'stopped')
+})
+
+test('with none of the stack checked out it works in a folder of its own, which goes with its terminal', async () => {
+  const { orca, follower, folder, command, choose, readStack, startRebase, finishRebase, look } = await handOver({ isAside: true })
+  assert.ok(folder && existsSync(folder))
+  assert.match(command, /temporary worktree/)
+  startRebase()
+  assert.equal(await look(), 'working')
+  assert.ok((await readStack()).entries.every((entry) => !entry.worktree), 'its branch is not taken for one in a workspace')
+  finishRebase()
+  orca.state = 'done'
+  follower.onStatus({ terminalId: 'term-1', state: 'done' })
+  while ((await look()) !== 'finished') await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(f.git('branch', '--show-current'), 'develop')
+  assert.ok(existsSync(folder), 'its session is still open there')
+  await choose('close-agent')
+  assert.ok(!existsSync(join(f.repo, '.claude')), 'nothing is left of it')
+  assert.ok((await readStack()).entries.every((entry) => !entry.behind || entry.parent === 'develop'))
+})
+
+test('closed halfway in its own folder, nothing else runs there until that is undone', async () => {
+  const { orca, folder, choose, restack, startRebase, look } = await handOver({ isAside: true })
+  const before = f.git('rev-parse', 'PROJ-1_2')
+  startRebase()
+  const meanwhile = await restack()
+  assert.equal(meanwhile.kind === 'refused' && meanwhile.reason, 'claude-there')
+  orca.terminals = []
+  assert.equal(await look(), 'stopped')
+  const after = await restack()
+  assert.equal(after.kind === 'refused' && after.reason, 'left-halfway')
+  await choose('give-up')
+  assert.ok(!existsSync(folder!))
+  assert.equal(f.git('rev-parse', 'PROJ-1_2'), before)
+  assert.equal(await look(), undefined)
+  assert.equal((await restack()).kind, 'conflict', 'and it can be tried again')
 })

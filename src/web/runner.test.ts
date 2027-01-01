@@ -23,6 +23,7 @@ function start(changes: Partial<RunnerDeps> = {}) {
     fix: async ({ branch, fix }) => (log.push(`${fix} ${branch}`), { ok: true, detail: '' }),
     retarget: async ({ branch }) => (log.push(`retarget ${branch}`), { ok: true, id: 1, destination: '' }),
     resolve: async ({ action }) => (log.push(`resolve ${action}`), stacked),
+    giveUp: async () => (log.push('give up'), { message: null }),
     follow: (_, { key }, { terminalId }) => void log.push(`follow ${terminalId} on ${key}`),
     othersOn: async () => null,
     hold: () => (log.push('hold'), async () => void log.push('read')),
@@ -179,4 +180,27 @@ test("Push on a branch that's off its parent offers what puts it back", async ()
   }
   assert.deepEqual(await offers(0, 0, 1), ['restack'])
   assert.deepEqual(await offers(1, 0, 1), ['update'], 'which restacks too')
+})
+
+test('what Claude Code left halfway can be undone, and nothing is left to say', async () => {
+  const left: RestackResult = { kind: 'refused', reason: 'left-halfway', detail: 'Claude Code left APP-51 halfway.' }
+  const { runner, log, now } = start({ restack: async () => left })
+  await runner.start('ws', stack, { does: 'restack' })
+  assert.deepEqual(now().result?.choices.map(({ does }) => does), ['give-up'])
+  await runner.start('ws', stack, { does: 'give-up' })
+  assert.ok(log.includes('give up'))
+  assert.equal(now().result, null)
+})
+
+test('a word about a blocked button goes by itself, and never replaces what is running', async () => {
+  const { runner, now } = start()
+  const word = { tone: 'neutral' as const, title: 'Nothing to restack', lines: [], choices: [], isBrief: true }
+  runner.say('ws', stack, word)
+  assert.equal(now().result, word)
+  await settled(40)
+  assert.equal(now().result, null)
+  const done = runner.start('ws', stack, { does: 'restack' })
+  runner.say('ws', stack, word)
+  assert.equal(now().result, null)
+  await done
 })
