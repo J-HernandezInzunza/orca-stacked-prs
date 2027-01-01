@@ -52,7 +52,11 @@ won't tell you.
 
 - `src/stack.ts`: stack discovery from git.
 - `src/restack.ts`: Restack, Update from base, Push, and the merged-PR fixes.
-- `src/aside.ts`: the temporary folder a stack is rebased in when none of its branches is checked out, and Claude Code's for a conflict there.
+- `src/aside.ts`: the temporary folders a stack is rebased in, and Claude Code's for a conflict in one that isn't checked out.
+- `src/move.ts`: moves the branches once a rebase went well, and updates the workspaces that are open on them. Its header says in what order and why.
+- `src/workspace.ts`: what `move.ts` does to one workspace: taking it to another commit without losing anything in it.
+- `src/move-notes.ts`: the notes that let a move that was cut off be finished.
+- `src/worktrees.ts`: the repo's worktrees, as git lists them.
 - `src/tree.ts`: turns the stack and its PRs into the panel's per-branch cards and badges, and a repo's tab (`repoTab`).
 - `src/stack-list.ts`: the stacks list: which stacks fold away as older, whose each stack is (`ownership`, with claims), how they group, and each card's pills and line, or lines per repo (`repoLine`).
 - `src/authors.ts`: counts a repo's stack commits by author, yours by `user.email` and the emails setting.

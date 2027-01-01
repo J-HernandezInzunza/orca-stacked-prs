@@ -66,14 +66,6 @@ test('refuses with uncommitted changes, and leaves them alone', async () => {
   assert.ok(!isAncestor('PROJ-1_1', 'PROJ-1_2'), 'nothing moved')
 })
 
-test('refuses when a stack branch is checked out in another worktree', async () => {
-  behindStack()
-  f.worktree('PROJ-1_3')
-  const result = await restack(runGit, f.repo)
-  assert.equal(result.kind === 'refused' && result.reason, 'other-worktree')
-  assert.match(result.kind === 'refused' ? result.detail : '', /PROJ-1_3/)
-})
-
 test('a stack branch that is only on origin gets a local copy, which moves with the rest', async () => {
   behindStack()
   f.git('branch', '-q', '-D', 'PROJ-1_3')

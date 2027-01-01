@@ -21,14 +21,15 @@ afterEach(async () => {
   f?.cleanup()
 })
 
+const writeTax = (folder: string, text: string) => writeFileSync(join(folder, 'tax.txt'), `${text}\n`)
+
 /**
  * PROJ-1 with its lowest branch moved on, so that its second one changes the same line. The page has just handed it over. With
- * `isAside`, develop is checked out, so Claude Code gets a folder of its own.
+ * `isAside`, develop is checked out, so Claude Code gets a folder of its own. `prepare` is what you did in the repo before.
  */
-async function handOver({ isAside = false } = {}) {
+async function startRestack({ isAside = false, prepare = () => {} }: { isAside?: boolean; prepare?: () => void } = {}) {
   f = makeFixture()
-  let at = f.repo
-  const line = (text: string) => writeFileSync(join(at, 'tax.txt'), `${text}\n`)
+  const line = (text: string) => writeTax(f.repo, text)
   const commit = (message: string) => f.git('add', '-A') + f.git('commit', '-q', '-m', message)
   line('10%')
   commit('Start')
@@ -43,6 +44,7 @@ async function handOver({ isAside = false } = {}) {
   commit('One, again')
   const checkedOut = isAside ? 'develop' : 'PROJ-1_2'
   f.git('checkout', '-q', checkedOut)
+  prepare()
 
   const bin = join(dirname(f.repo), 'bin')
   mkdirSync(bin)
@@ -100,10 +102,16 @@ async function handOver({ isAside = false } = {}) {
   assert.deepEqual(choices.map(({ label }) => label), ['Resolve with Claude Code'])
   await runner.start('ws-1', stack, choices[0] as { does: 'resolve'; action: 'restack' })
 
+  return { orca, host, worker, follower, runner, stack, readStack }
+}
+
+/** What Claude Code is then asked to do, and doing it. */
+async function handOver(how: { isAside?: boolean } = {}) {
+  const { orca, host, worker, follower, stack, readStack } = await startRestack(how)
   const [{ command }] = host.callsOf('terminal.create') as { command: string }[]
   const [rebase] = command.match(/git rebase --onto .+/)!
   const folder = command.match(/^cd '(.+?)' && /)?.[1]
-  at = folder ?? f.repo
+  const at = folder ?? f.repo
   const gitThere = (...args: string[]) => f.git('-C', at, ...args)
   return {
     orca,
@@ -116,7 +124,7 @@ async function handOver({ isAside = false } = {}) {
     /** Does what Claude Code was asked to, up to its conflict. */
     startRebase: () => assert.throws(() => execFileSync('sh', ['-c', rebase], { cwd: at, stdio: 'pipe' })),
     finishRebase() {
-      line('14%')
+      writeTax(at, '14%')
       gitThere('add', '-A')
       gitThere('-c', 'core.editor=true', 'rebase', '--continue')
     },
@@ -180,4 +188,21 @@ test('closed halfway in its own folder, nothing else runs there until that is un
   assert.equal(f.git('rev-parse', 'PROJ-1_2'), before)
   assert.equal(await look(), undefined)
   assert.equal((await restack()).kind, 'conflict', 'and it can be tried again')
+})
+
+test('in a workspace it only starts when it can rebase there, and says why otherwise', async () => {
+  const { host } = await startRestack({ prepare: () => void f.worktree('PROJ-1_1') })
+  assert.equal(host.callsOf('terminal.create').length, 1, 'a branch that stays where it is can be open elsewhere')
+
+  const whyNot = async (prepare: () => void) => {
+    await stop?.()
+    f.cleanup()
+    const { host, runner } = await startRestack({ prepare })
+    assert.equal(host.callsOf('terminal.create').length, 0)
+    return runner.activityIn('ws-1').result!.lines.join(' ')
+  }
+  const onFirst = () => f.git('checkout', '-q', 'PROJ-1_1')
+  assert.match(await whyNot(() => (onFirst(), f.worktree('PROJ-1_2'))), /PROJ-1_2 is also open in .*wt1/)
+  // Restack itself goes ahead with these: they're on the branch that doesn't move.
+  assert.match(await whyNot(() => (onFirst(), writeTax(f.repo, 'half-written'))), /Commit or stash your changes first/)
 })

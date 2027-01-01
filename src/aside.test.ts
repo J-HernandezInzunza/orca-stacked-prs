@@ -89,6 +89,40 @@ test('branches that are only on origin get a local copy when they move', async (
   assert.equal(f.git('branch', '--list', 'PROJ-1_1'), '', "one that didn't move doesn't")
 })
 
+test('what the repo does to files as it checks them out is no conflict, and its own ways to merge count', async () => {
+  f = makeFixture()
+  f.git('config', 'core.autocrlf', 'false')
+  const add = (message: string, files: Record<string, string>) => {
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(f.repo, name), text)
+    f.git('add', '-A')
+    f.git('commit', '-q', '-m', message)
+  }
+  // Committed with its line endings, before the attribute said not to: a fresh checkout of it looks edited.
+  add('start', { 'crlf.txt': 'a\r\nb\r\n', log: 'base\n' })
+  add('attributes', { '.gitattributes': 'log merge=union\n' })
+  writeFileSync(join(f.repo, '.git', 'info', 'attributes'), '*.txt text\n')
+  f.git('push', '-q', 'origin', 'develop')
+  f.git('checkout', '-q', '-b', 'PROJ-1_1')
+  add('one', { log: 'base\none\n' })
+  f.git('checkout', '-q', '-b', 'PROJ-1_2', 'develop')
+  add('two', { log: 'base\ntwo\n' })
+  f.git('checkout', '-q', 'develop')
+  const result = await restack(runGit, f.repo, silent, null, KEY)
+  assert.equal(result.kind, 'done', JSON.stringify(result))
+  assert.equal(f.git('show', 'PROJ-1_2:log'), 'base\none\ntwo')
+})
+
+test('git stopping for anything but a conflict is not handed over as one', async () => {
+  asideStack()
+  const before = tips()
+  // It can't make a commit without a name for it.
+  f.git('config', 'user.name', '')
+  const result = await restack(runGit, f.repo, silent, null, KEY)
+  assert.equal(result.kind === 'refused' && result.reason, 'git-failed')
+  assert.match(result.kind === 'refused' ? result.detail : '', /Git couldn't rebase PROJ-1_2: .*empty ident name/s)
+  assert.equal(tips(), before)
+})
+
 test('a conflict leaves every branch and folder as it was', async () => {
   clashing()
   const before = tips()
@@ -107,22 +141,6 @@ test("it doesn't run the repo's hooks, or move branches through rebase.updateRef
   writeFileSync(hook, `#!/bin/sh\ntouch "${join(f.repo, '..', 'hook-ran')}"\n`, { mode: 0o755 })
   assert.equal((await restack(runGit, f.repo, silent, null, KEY)).kind, 'done')
   assert.ok(!existsSync(join(f.repo, '..', 'hook-ran')))
-})
-
-test('a branch that is checked out or committed to meanwhile stops it, with nothing moved', async () => {
-  const during = async (change: () => void) => {
-    const before = () => tips().split('\n').filter((line) => !line.includes('PROJ-1_3'))
-    const was = before()
-    let isDone = false
-    const result = await restack(runGit, f.repo, ({ phase }) => void (phase === 'rebased' && !isDone && ((isDone = true), change())), null, KEY)
-    assert.equal(result.kind === 'refused' && result.reason, 'changed')
-    assert.deepEqual(before(), was)
-  }
-  asideStack()
-  await during(() => f.worktree('PROJ-1_3'))
-  f.cleanup()
-  asideStack()
-  await during(() => f.git('update-ref', 'refs/heads/PROJ-1_3', tip('PROJ-1_1')))
 })
 
 test('it waits for a rebase of yours on one of its branches', async () => {

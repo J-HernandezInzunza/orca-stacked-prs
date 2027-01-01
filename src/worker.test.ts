@@ -8,7 +8,8 @@ import { ghPr, makeFakeGh, type FakeGh } from './testing/fake-gh'
 import { changeOnOrigin, makeFixture, makeStack, mergeOnOrigin, type Fixture } from './testing/fixture'
 import { gatherRepo } from './closeout'
 import type { CheckStep } from './protocol'
-import { discoverStack, gitMark, runGit } from './stack'
+import { restack } from './restack'
+import { discoverStack, gitMark, runGit, type Git } from './stack'
 import * as main from './worker'
 
 let f: Fixture
@@ -766,6 +767,24 @@ test('pr.retarget changes a GitHub PR\'s base through gh pr edit', async () => {
   assert.deepEqual(await worker.request('pr.retarget', { key: 'PROJ-1', branch: 'PROJ-1_3' }), { ok: true, id: 54, destination: 'PROJ-1_2' })
   await worker.deactivate()
   assert.deepEqual(fake.calls().find((c) => c[1] === 'edit'), ['pr', 'edit', '54', '-R', 'me/back', '--base', 'PROJ-1_2'])
+})
+
+test('the first read after a run that was cut off puts the workspace it left on no branch back', async () => {
+  f = makeFixture()
+  makeStack(f, 'PROJ-1', 2)
+  f.git('checkout', '-q', 'PROJ-1_1')
+  f.commit('fix')
+  f.git('checkout', '-q', 'PROJ-1_2')
+  const cutOff: Git = async (...call) => {
+    const result = await runGit(...call)
+    if (call[1].includes('update-ref')) throw new Error('cut off')
+    return result
+  }
+  await assert.rejects(restack(cutOff, f.repo), /cut off/)
+  assert.equal(f.git('branch', '--show-current'), '')
+  const view = await stackFor({ 'workspace.readContext': { ...context, branch: '' }, 'workspace.list': { workspaces: [row({ branch: '' })], truncated: false } })
+  assert.equal(view.kind === 'stack' && view.current, 'PROJ-1_2')
+  assert.equal(f.git('status', '--porcelain'), '')
 })
 
 test('stack.get by key reads where Restack would run, or with nothing checked out says so; a key with no branches is gone', async () => {

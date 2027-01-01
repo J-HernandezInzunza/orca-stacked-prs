@@ -67,15 +67,18 @@ The Atlassian page is the only way credentials get saved, since `secrets.set` ru
 
 Tests never reach Bitbucket or call the real `gh`. Worker tests swap `globalThis.fetch` for `testing/fake-bitbucket.ts` (`useBitbucket`), and their `mockHost` carries Bitbucket credentials unless a test's `secrets` override them. Tests never call the real `gh`. `findGh` falls back to `/opt/homebrew/bin/gh` and `/usr/local/bin/gh`, so a worker test that sets a github.com remote without a fake would reach the user's logged-in `gh`. In `worker.test.ts`, set one only through `onGitHub`, which puts `testing/fake-gh.ts` first on `PATH` before the remote changes. Unit tests give `findGh` and `prHost` a stand-in `exists`.
 
-## A stack that isn't checked out
+## Rebasing, and whose folder it happens in
 
-Git rebases in a working tree. With one of the stack's branches checked out, that's its workspace. Without, `aside.ts` makes a worktree, so nothing of the person's is touched:
+Restack and Update never rebase in a workspace. Two files share the work:
 
-- It's in `.claude/worktrees/stacked-prs` of the repo's main folder. Orca leaves `.claude/worktrees` out of its workspaces (`agent-scratch-worktrees.ts` in its source), and Claude Code may write there, unlike in the rest of `.claude`. A `.gitignore` of `*` in it keeps git status quiet. Anywhere else, Orca can show it as a new workspace.
-- Restack and Update rebase on a detached HEAD and move the branches at the end, each only from where it was read. So one that was killed has changed nothing, and its folder (`run-<pid>-<n>`) goes the next time a stack is read.
-- A branch someone checks out or commits to meanwhile stops it. So does a rebase of theirs on one of its branches: git lists that folder as detached, so `whereRebasing` reads `head-name`.
-- Claude Code rebases the real branches, in `claude-<key>`. That folder stays while its terminal is open, and after that while something in it is halfway or on no branch. `agent.giveUp` aborts it.
-- `isAside` keeps both out of "checked out in". Anything new that reads `git worktree list` needs it too.
+- `aside.ts` makes a worktree for the run in `.claude/worktrees/stacked-prs` of the repo's main folder. Orca leaves `.claude/worktrees` out of its workspaces (`agent-scratch-worktrees.ts` in its source), and Claude Code may write there, unlike in the rest of `.claude`. A `.gitignore` of `*` in it keeps git status quiet. Anywhere else, Orca can show it as a new workspace. It's on a detached HEAD with almost no files checked out (`withoutFiles`), which a rebase doesn't need until it conflicts. One that was killed has changed nothing, and its folder (`run-<pid>-<n>`) goes the next time a stack is read.
+- `move.ts` moves the branches once every rebase went well, and brings the workspaces that are open on them along. The order in its header is what keeps the person's work safe: don't move a branch while a workspace is on it, since its files then look like edits that undo the move. `moveBranches` is the only thing that should move one. Its notes (`move-notes.ts`, in `.git/stacked-prs-moves`) let the next read put a workspace back after a crash. The merge fixes use it too.
+- A change that isn't committed stops a run before it starts. One that's saved while it runs comes along when it's not in the way, and stops it otherwise. That's `git switch`'s doing, so don't swap it for `reset` or `checkout -f`. `switchTo` in `workspace.ts` has the flags that keep ignored files and submodules safe, and knows that git can exit 0 with files missing.
+- A rebase of the person's own on one of the stack's branches stops it too: git lists that folder as detached, so `whereRebasing` reads `head-name`.
+
+Claude Code is the exception, since a conflict needs someone to look at it. It rebases the real branches, in the workspace when the stack is open there. Otherwise it gets `claude-<key>` next to the run's folders, which stays while its terminal is open, and after that while something in it is halfway or on no branch. `agent.giveUp` aborts it.
+
+`isAside` keeps the plugin's folders out of "checked out in". Anything new that reads `listWorktrees` needs it too.
 
 ## Git limits that shape cleanup
 

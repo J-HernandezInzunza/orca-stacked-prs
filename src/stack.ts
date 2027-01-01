@@ -5,14 +5,17 @@
 // targets the default branch. Read-only: never fetches, and moves no refs.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { BASE_CONFIG, isAside, parseStackBranch } from './names'
+import { listWorktrees, real } from './worktrees'
 
 export type Git = (
   cwd: string,
   args: string[],
-  env?: Record<string, string>
+  env?: Record<string, string>,
+  /** What it reads from stdin. */
+  input?: string
 ) => Promise<{ code: number; stdout: string; stderr?: string }>
 
 export type ParentReason =
@@ -143,12 +146,14 @@ const SQUASH_CHECK_ENV = {
   GIT_COMMITTER_DATE: '@0 +0000'
 }
 
-export const runGit: Git = (cwd, args, env) =>
+export const runGit: Git = (cwd, args, env, input) =>
   new Promise((resolve) => {
-    execFile('git', args, { cwd, encoding: 'utf8', ...(env ? { env: { ...process.env, ...env } } : {}) }, (error, stdout, stderr) => {
+    const child = execFile('git', args, { cwd, encoding: 'utf8', ...(env ? { env: { ...process.env, ...env } } : {}) }, (error, stdout, stderr) => {
       const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0
       resolve({ code, stdout: stdout.trim(), stderr: stderr.trim() })
     })
+    // A git that ends before it read all of it says why itself.
+    child.stdin?.on('error', () => {}).end(input)
   })
 
 export { parseStackBranch }
@@ -175,7 +180,7 @@ export async function resolveBase(git: Git, repo: string): Promise<string | null
 
 /**
  * Without `key`, the stack checked out in `repo` (HEAD names it). With `key`, that key's stack in the
- * repo, wherever HEAD is: rebasing still needs HEAD on the stack, so `current` says whether it is.
+ * repo, wherever HEAD is: `current` is the branch there when it's one of the stack's.
  */
 export function discoverStack(git: Git, repo: string): Promise<StackResult>
 export function discoverStack(git: Git, repo: string, key: string): Promise<KeyedStackResult>
@@ -220,7 +225,7 @@ export async function discoverStack(git: Git, repo: string, wanted?: string): Pr
     ;(remote ? onOrigin : local).add(branch.position)
   }
 
-  const worktrees = await otherWorktrees(run, repo)
+  const worktrees = await otherWorktrees(git, repo)
   const branchName = (position: number) => `${key}_${position}`
   // Local first: restacking works on local branches.
   const refFor = (position: number) =>
@@ -433,34 +438,11 @@ async function lastFetch(run: (...args: string[]) => Promise<{ code: number; std
   }
 }
 
-/**
- * A folder's real path, or the path as given when it's gone: git keeps listing a worktree whose folder
- * was deleted until it's pruned, and one stale entry mustn't stop the stack from being read.
- */
-export function real(path: string): string {
-  try {
-    return realpathSync(path)
-  } catch {
-    return path
-  }
-}
-
 /** Branch → path, for every worktree of this repo other than `repo` itself. */
-async function otherWorktrees(
-  run: (...args: string[]) => Promise<{ code: number; stdout: string }>,
-  repo: string
-): Promise<Map<string, string>> {
-  const list = await run('worktree', 'list', '--porcelain')
+async function otherWorktrees(git: Git, repo: string): Promise<Map<string, string>> {
   const self = real(repo)
-  const byBranch = new Map<string, string>()
-  let path: string | null = null
-  for (const line of list.stdout.split('\n')) {
-    if (line.startsWith('worktree ')) path = line.slice('worktree '.length)
-    else if (line.startsWith('branch refs/heads/') && path && !isAside(path) && real(path) !== self) {
-      byBranch.set(line.slice('branch refs/heads/'.length), path)
-    }
-  }
-  return byBranch
+  const others = (await listWorktrees(git, repo)).filter(({ path }) => !isAside(path) && path !== self)
+  return new Map(others.flatMap(({ path, branch }) => (branch ? [[branch, path] as const] : [])))
 }
 
 /**
