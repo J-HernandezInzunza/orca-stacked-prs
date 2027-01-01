@@ -27,12 +27,15 @@ async function playOn() {
     const seed = next++
     const steps = stepsOf(seed, Number(values.steps))
     const broke = await play(seed, steps)
-    if (!broke) continue
+    if (!broke) {
+      process.stdout.write('.')
+      continue
+    }
     broken++
     console.log(`\nRun ${seed}: ${await explain(seed, steps, broke, 60)}`)
   }
 }
-console.log(`${runs} runs of ${values.steps} steps, from seed ${first}`)
+console.log(`${runs} runs of ${values.steps} steps, from seed ${first}. A dot is one that kept every rule.`)
 await Promise.all(Array.from({ length: availableParallelism() }, playOn))
-console.log(broken ? `\n${broken} of ${runs} broke a rule.` : `\nAll ${runs} kept every rule.`)
+console.log(broken ? `\n\n${broken} of ${runs} broke a rule.` : `\n\nAll ${runs} kept every rule.`)
 process.exit(broken ? 1 : 0)
