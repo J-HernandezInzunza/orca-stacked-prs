@@ -24,6 +24,8 @@ export function makeFixture(defaultBranch = 'develop'): Fixture {
     execFileSync('git', args, {
       cwd,
       encoding: 'utf8',
+      // What git says when it fails is in the error.
+      stdio: 'pipe',
       env: {
         ...process.env,
         GIT_AUTHOR_NAME: 't',
