@@ -20,7 +20,7 @@ export function makeFixture(defaultBranch = 'develop'): Fixture {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'stacked-prs-')))
   const origin = join(root, 'origin.git')
   const repo = join(root, 'repo')
-  const run = (cwd: string, args: string[]) =>
+  const run = (cwd: string, args: string[], dates = {}) =>
     execFileSync('git', args, {
       cwd,
       encoding: 'utf8',
@@ -29,7 +29,8 @@ export function makeFixture(defaultBranch = 'develop'): Fixture {
         GIT_AUTHOR_NAME: 't',
         GIT_AUTHOR_EMAIL: 't@example.com',
         GIT_COMMITTER_NAME: 't',
-        GIT_COMMITTER_EMAIL: 't@example.com'
+        GIT_COMMITTER_EMAIL: 't@example.com',
+        ...dates
       }
     }).trim()
 
@@ -39,10 +40,13 @@ export function makeFixture(defaultBranch = 'develop'): Fixture {
   // The worker reads user.email to tell your commits from others'; without this it reads the real one.
   git('config', 'user.email', 't@example.com')
   git('config', 'user.name', 't')
+  // Each a second after the last, and all before now: a test that amends or rebases one does so later, as people do.
+  let clock = Math.floor(Date.now() / 1000) - 3600
   const commit = (name: string) => {
     writeFileSync(join(repo, name), name)
     git('add', name)
-    git('commit', '-q', '-m', name)
+    const date = process.env.GIT_COMMITTER_DATE ?? `@${++clock} +0000`
+    run(repo, ['commit', '-q', '-m', name], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date })
   }
   commit('base')
   git('push', '-q', 'origin', defaultBranch)
@@ -85,5 +89,16 @@ export function makeStack(f: Fixture, key: string, count: number, { push = true 
     f.git('checkout', '-q', '-b', `${key}_${n}`)
     f.commit(`${key}-${n}`)
     if (push) f.git('push', '-q', '-u', 'origin', `${key}_${n}`)
+  }
+}
+
+/** Makes commits in one second, as a script or an agent can. */
+export function inOneSecond(make: () => void): void {
+  process.env.GIT_AUTHOR_DATE = process.env.GIT_COMMITTER_DATE = '@1750000000 +0000'
+  try {
+    make()
+  } finally {
+    delete process.env.GIT_AUTHOR_DATE
+    delete process.env.GIT_COMMITTER_DATE
   }
 }

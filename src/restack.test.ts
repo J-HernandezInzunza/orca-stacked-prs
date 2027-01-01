@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, assert, test } from 'orca/testing'
 import { push, restack, type ProgressEvent } from './restack'
 import { discoverStack, runGit } from './stack'
-import { makeFixture, makeStack, type Fixture } from './testing/fixture'
+import { changeOnOrigin, inOneSecond, makeFixture, makeStack, type Fixture } from './testing/fixture'
 
 let f: Fixture
 afterEach(() => f?.cleanup())
@@ -259,4 +259,53 @@ test('a branch that skips a gap restacks onto the branch below it, unless its PR
   const done = await restack(runGit, f.repo, undefined, pr('PROJ-1_1'))
   assert.deepEqual(done, { kind: 'done', moved: ['PROJ-1_3'] })
   assert.ok(isAncestor('PROJ-1_1', 'PROJ-1_3'), '_3 sits on _1 again')
+})
+
+/** Commits `file` as "wip", like every other one of these. */
+function wip(file: string, text = file) {
+  writeFileSync(join(f.repo, file), text)
+  f.git('add', file)
+  f.git('commit', '-q', '-m', 'wip')
+}
+const filesOf = (branch: string) => f.git('ls-tree', '--name-only', branch).split('\n')
+
+test('two commits with the same author, second and message are still two', async () => {
+  f = makeFixture()
+  inOneSecond(() => {
+    f.git('checkout', '-q', '-b', 'PROJ-1_1')
+    wip('one')
+    f.git('checkout', '-q', '-b', 'PROJ-1_2', 'develop')
+    wip('two')
+  })
+  assert.equal((await restack(runGit, f.repo)).kind, 'done')
+  assert.ok(isAncestor('PROJ-1_1', 'PROJ-1_2'))
+  assert.deepEqual(filesOf('PROJ-1_2'), ['base', 'one', 'two'])
+})
+
+test("so is a branch's own one on top of its parent's, when that is amended", async () => {
+  f = makeFixture()
+  inOneSecond(() => {
+    f.git('checkout', '-q', '-b', 'PROJ-1_1')
+    wip('one')
+    f.git('checkout', '-q', '-b', 'PROJ-1_2')
+    wip('two')
+  })
+  f.git('checkout', '-q', 'PROJ-1_1')
+  writeFileSync(join(f.repo, 'one'), 'amended')
+  f.git('commit', '-q', '-a', '--amend', '--no-edit')
+  assert.equal((await restack(runGit, f.repo)).kind, 'done')
+  assert.deepEqual(filesOf('PROJ-1_2'), ['base', 'one', 'two'])
+  assert.equal(f.git('show', 'PROJ-1_2:one'), 'amended')
+  assert.equal(f.git('rev-list', '--count', 'PROJ-1_1..PROJ-1_2'), '1', "the parent's old one is left behind")
+})
+
+test("Push holds for a commit on origin that only looks like one of yours", async () => {
+  f = makeFixture()
+  makeStack(f, 'PROJ-1', 1)
+  inOneSecond(() => {
+    changeOnOrigin(f, 'PROJ-1_1', () => wip('theirs'))
+    wip('yours')
+  })
+  const pushed = await push(runGit, f.repo)
+  assert.deepEqual(pushed.held?.map(({ commits }) => commits.length), [1])
 })
