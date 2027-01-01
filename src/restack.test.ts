@@ -282,6 +282,20 @@ test('two commits with the same author, second and message are still two', async
   assert.deepEqual(filesOf('PROJ-1_2'), ['base', 'one', 'two'])
 })
 
+test('they are still two once one of them was amended', async () => {
+  f = makeFixture()
+  inOneSecond(() => {
+    f.git('checkout', '-q', '-b', 'PROJ-1_2')
+    wip('two')
+    f.git('checkout', '-q', '-b', 'PROJ-1_1', 'develop')
+    wip('one')
+  })
+  writeFileSync(join(f.repo, 'one'), 'amended')
+  f.git('commit', '-q', '-a', '--amend', '--no-edit')
+  assert.equal((await restack(runGit, f.repo)).kind, 'done')
+  assert.deepEqual(filesOf('PROJ-1_2'), ['base', 'one', 'two'])
+})
+
 test("so is a branch's own one on top of its parent's, when that is amended", async () => {
   f = makeFixture()
   inOneSecond(() => {

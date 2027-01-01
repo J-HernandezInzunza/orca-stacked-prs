@@ -108,20 +108,42 @@ async function commitsIn(git: Git, repo: string, range: string[]): Promise<Commi
   })
 }
 
+/** The files each of `commits` changes; none for a merge. */
+async function filesOf(git: Git, repo: string, commits: Commit[]): Promise<Map<string, string[]>> {
+  const ids = commits.map(({ id }) => id)
+  const { stdout } = await git(repo, ['log', '--no-walk=unsorted', '--name-only', '--no-renames', '--format=%x00%H', ...ids])
+  return new Map(stdout.split('\0').slice(1).map((block) => block.split('\n').filter(Boolean)).map(([id, ...files]) => [id, files]))
+}
+
 /**
  * The ones of `mine` that `theirs` has too: as is, or as another version of the same work, whatever resolving a conflict or an
- * amend did to its content. Two can look like versions of each other and not be: a script makes several "wip" commits in one
- * second. So each of `theirs` stands for one of `mine`, the oldest, and two that are both as they were first made never match:
- * a rebase or an amend would have given one of them a later date.
+ * amend did to its content. Two can have one identity and not be versions of each other, as a script makes several "wip"
+ * commits in one second. Taking them for the same would leave one out, so:
+ * - each of `theirs` stands for one of `mine`, the oldest
+ * - two that are both as they were first made never match: a rebase or an amend gives one of them a later date
+ * - two that change different files don't either
  */
-function inBoth(mine: Commit[], theirs: Commit[]): Set<string> {
+async function inBoth(git: Git, repo: string, mine: Commit[], theirs: Commit[]): Promise<Set<string>> {
   const ids = new Set(mine.map(({ id }) => id))
   const both = new Set(theirs.map(({ id }) => id).filter((id) => ids.has(id)))
-  const others = theirs.filter(({ id }) => !both.has(id)).reverse()
-  for (const commit of mine.filter(({ id }) => !both.has(id)).reverse()) {
-    const version = others.findIndex(({ identity, isAsMade }) => identity === commit.identity && !(isAsMade && commit.isAsMade))
-    if (version < 0) continue
-    others.splice(version, 1)
+  const alikeIn = (commits: Commit[], others: Commit[]) => {
+    const identities = new Set(others.map(({ identity }) => identity))
+    return commits.filter(({ id, identity }) => !both.has(id) && identities.has(identity)).reverse()
+  }
+  const alike = alikeIn(mine, theirs)
+  const versions = alikeIn(theirs, mine)
+  if (!alike.length || !versions.length) return both
+
+  const files = await filesOf(git, repo, [...alike, ...versions])
+  const isSameWork = (a: Commit, b: Commit) => {
+    if (a.identity !== b.identity || (a.isAsMade && b.isAsMade)) return false
+    const [inA, inB] = [files.get(a.id) ?? [], files.get(b.id) ?? []]
+    return !inA.length || !inB.length || inA.some((file) => inB.includes(file))
+  }
+  for (const commit of alike) {
+    const at = versions.findIndex((version) => isSameWork(commit, version))
+    if (at < 0) continue
+    versions.splice(at, 1)
     both.add(commit.id)
   }
   return both
@@ -132,7 +154,7 @@ export async function commitsOnlyIn(git: Git, repo: string, theirs: string, ours
   const notDefault = defaultRef ? [`^${defaultRef}`] : []
   const listed = await commitsIn(git, repo, ['--no-merges', theirs, ...notDefault, ...ours.map((ref) => `^${ref}`)])
   if (!listed?.length) return []
-  const have = inBoth(listed, (await commitsIn(git, repo, ['--no-merges', ...ours, ...notDefault, `^${theirs}`])) ?? [])
+  const have = await inBoth(git, repo, listed, (await commitsIn(git, repo, ['--no-merges', ...ours, ...notDefault, `^${theirs}`])) ?? [])
   return listed.filter(({ id }) => !have.has(id)).map(({ id, identity }) => `${id.slice(0, 7)} ${identity.split('\0')[2]}`)
 }
 
@@ -145,7 +167,7 @@ export async function forkPoint(git: Git, repo: string, branch: string, parent: 
   const notDefault = defaultRef ? [`^${defaultRef}`] : []
   const [mine, theirs] = await Promise.all([branch, parent].map((ref) => commitsIn(git, repo, [ref, ...notDefault])))
   if (!mine || !theirs) return null
-  const shared = inBoth(mine, theirs)
+  const shared = await inBoth(git, repo, mine, theirs)
   return mine.find(({ id }) => shared.has(id))?.id ?? null
 }
 
