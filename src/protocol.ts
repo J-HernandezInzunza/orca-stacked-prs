@@ -183,7 +183,7 @@ declare module 'orca' {
     'closeout.release': { input: Keyed & { repo: string; path: string; how: 'detach' | 'remove'; mode?: 'forget' }; output: CliResult }
     /** Deletes one copy of a branch, after re-checking it as Close out would; returns how to restore it. */
     'closeout.delete': { input: DeleteCopy; output: DeleteResult }
-    /** Re-chains each branch onto the one below (git only; nothing is pushed), in a worktree with one of them checked out. */
+    /** Re-chains each branch onto the one below (git only; nothing is pushed), where one of them is checked out, or else in a folder of its own (aside.ts). */
     'stack.restack': { input: Keyed; output: RestackResult }
     /**
      * Pushes the branches whose local tip differs from origin, each with a lease. Unless `anyway`, it
@@ -202,7 +202,10 @@ declare module 'orca' {
     /** Points `branch`'s open PR at its parent (worked out from git). */
     'pr.retarget': { input: Keyed & { branch: string }; output: RetargetResult }
     /** Closes the agent's terminal, ending its session; false when it was already gone. */
-    'agent.close': { input: { terminalId: string }; output: { closed: boolean } }
+    /** With the stack's `key`, its folder goes too, if it had one of its own. */
+    'agent.close': { input: { terminalId: string; key?: string; repo?: string }; output: { closed: boolean } }
+    /** Undoes what it left halfway in a folder of its own, and removes that. A `message` says why it couldn't. */
+    'agent.giveUp': { input: Keyed; output: { message: string | null } }
     /** Whether the agent's terminal still exists in the workspace it was started in (without `workspaceId`, the one the stack's rebases run in, which can't be told halfway through one), with Orca's state for it when Orca has one. */
     'agent.alive': { input: Keyed & { terminalId: string; workspaceId?: string }; output: { alive: boolean; state?: 'working' | 'blocked' | 'waiting' | 'done' } }
     /**
@@ -210,7 +213,7 @@ declare module 'orca' {
      * which reproduces the conflict from git, and hands that to Claude Code.
      */
     'agent.resolve': { input: Keyed & { action: 'restack' | 'update' }; output: RestackResult }
-    /** Whether the worktree the stack's rebases run in has no rebase in progress and nothing uncommitted. */
+    /** Whether the worktree the stack's rebases run in, or Claude Code's own for it, has no rebase in progress and nothing uncommitted. */
     'repo.clean': { input: Keyed; output: { clean: boolean } }
     /**
      * Checks an Atlassian email and Bitbucket API token with Bitbucket, and only if it takes them saves

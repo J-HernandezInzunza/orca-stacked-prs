@@ -319,10 +319,13 @@ test('focused on develop, Restack runs in the workspace that has the stack check
   assert.equal(f.git('-C', wt, 'branch', '--show-current'), 'PROJ-1_2', 'the workspace is back on its branch')
 })
 
-test('Restack refuses when no worktree has the stack checked out; Push still pushes', async () => {
+test('with none of the stack checked out, Restack and Push work all the same, and nothing else changes', async () => {
   f = makeFixture()
   makeStack(f, 'PROJ-1', 2, { push: false })
+  f.git('checkout', '-q', 'PROJ-1_1')
+  f.commit('review-fix')
   f.git('checkout', '-q', 'develop')
+  f.commit('not pushed')
   const host = mockHost({
     capabilities: ['workspace:read', 'settings:own', 'storage:own'],
     results: {
@@ -331,11 +334,7 @@ test('Restack refuses when no worktree has the stack checked out; Push still pus
     }
   })
   const worker = await mountWorker(main, { host })
-  assert.deepEqual(await worker.request('stack.restack', { key: 'PROJ-1' }), {
-    kind: 'refused',
-    reason: 'no-stack',
-    detail: 'No worktree has a PROJ-1 branch checked out; check one out in a workspace first.'
-  })
+  assert.deepEqual(await worker.request('stack.restack', { key: 'PROJ-1' }), { kind: 'done', moved: ['PROJ-1_2'] })
   assert.deepEqual(await worker.request('stack.push', { key: 'PROJ-1', anyway: false }), { pushed: ['PROJ-1_1', 'PROJ-1_2'], failed: [] })
   await worker.deactivate()
 })

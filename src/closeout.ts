@@ -1,6 +1,7 @@
 // Close out: what happens to a stack's workspaces and branches once every PR of its key is merged or
 // declined, in every repo that has the key. Gathering reads git; planning is pure, so the rules live in
 // one tested function. Nothing here changes anything.
+import { isAside } from './names'
 import type { HostName, PrInfo } from './pr-host'
 import { parseStackBranch, real, resolveBase, type Git } from './stack'
 
@@ -296,7 +297,7 @@ export async function worktrees(run: (...args: string[]) => Promise<{ code: numb
     if (line.startsWith('worktree ')) {
       path = real(line.slice('worktree '.length))
       if (!mainPath) mainPath = path
-    } else if (line.startsWith('branch refs/heads/') && path) {
+    } else if (line.startsWith('branch refs/heads/') && path && !isAside(path)) {
       byBranch.set(line.slice('branch refs/heads/'.length), path)
     }
   }

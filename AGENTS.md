@@ -67,6 +67,16 @@ The Atlassian page is the only way credentials get saved, since `secrets.set` ru
 
 Tests never reach Bitbucket or call the real `gh`. Worker tests swap `globalThis.fetch` for `testing/fake-bitbucket.ts` (`useBitbucket`), and their `mockHost` carries Bitbucket credentials unless a test's `secrets` override them. Tests never call the real `gh`. `findGh` falls back to `/opt/homebrew/bin/gh` and `/usr/local/bin/gh`, so a worker test that sets a github.com remote without a fake would reach the user's logged-in `gh`. In `worker.test.ts`, set one only through `onGitHub`, which puts `testing/fake-gh.ts` first on `PATH` before the remote changes. Unit tests give `findGh` and `prHost` a stand-in `exists`.
 
+## A stack that isn't checked out
+
+Git rebases in a working tree. With one of the stack's branches checked out, that's its workspace. Without, `aside.ts` makes a worktree, so nothing of the person's is touched:
+
+- It's in `.claude/worktrees/stacked-prs` of the repo's main folder. Orca leaves `.claude/worktrees` out of its workspaces (`agent-scratch-worktrees.ts` in its source), and Claude Code may write there, unlike in the rest of `.claude`. A `.gitignore` of `*` in it keeps git status quiet. Anywhere else, Orca can show it as a new workspace.
+- Restack and Update rebase on a detached HEAD and move the branches at the end, each only from where it was read. So one that was killed has changed nothing, and its folder (`run-<pid>-<n>`) goes the next time a stack is read.
+- A branch someone checks out or commits to meanwhile stops it. So does a rebase of theirs on one of its branches: git lists that folder as detached, so `whereRebasing` reads `head-name`.
+- Claude Code rebases the real branches, in `claude-<key>`. That folder stays while its terminal is open, and after that while something in it is halfway or on no branch. `agent.giveUp` aborts it.
+- `isAside` keeps both out of "checked out in". Anything new that reads `git worktree list` needs it too.
+
 ## Git limits that shape cleanup
 
 - Git won't delete a branch checked out in any worktree, so Close out moves each checkout off first (`closeout.release`, planned by `planReleases`): the repo's main folder fast-forwards its local default branch to origin's (`git fetch . refs/remotes/origin/<default>:refs/heads/<default>`, which refuses anything else, so local commits stay) and then runs `git switch <default>`, a workspace runs `git switch --detach origin/<default>` (or is removed, with `how: 'remove'`), since the main folder usually has the default branch and git refuses a second checkout of it. Only the main folder or one of the key's Orca workspaces moves, and only when `git status --porcelain` is empty; anything else keeps its branch, and the panel says "kept" with the reason.

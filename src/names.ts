@@ -10,3 +10,8 @@ export function parseStackBranch(branch: string): { key: string; position: numbe
   const match = /^(.+)_(\d+)$/.exec(branch)
   return match ? { key: match[1], position: Number(match[2]) } : null
 }
+
+/** Where the plugin rebases a stack that isn't checked out, in the repo's main folder: see aside.ts. */
+export const ASIDE = ['.claude', 'worktrees', 'stacked-prs']
+/** Whether a worktree is one of those: a branch in it isn't checked out in a workspace of yours. */
+export const isAside = (path: string) => path.split(/[\\/]/).join('/').includes(`/${ASIDE.join('/')}/`)

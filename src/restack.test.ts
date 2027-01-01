@@ -74,12 +74,11 @@ test('refuses when a stack branch is checked out in another worktree', async () 
   assert.match(result.kind === 'refused' ? result.detail : '', /PROJ-1_3/)
 })
 
-test('refuses when a stack branch exists only on origin', async () => {
+test('a stack branch that is only on origin gets a local copy, which moves with the rest', async () => {
   behindStack()
   f.git('branch', '-q', '-D', 'PROJ-1_3')
-  const result = await restack(runGit, f.repo)
-  assert.equal(result.kind === 'refused' && result.reason, 'not-local')
-  assert.match(result.kind === 'refused' ? result.detail : '', /PROJ-1_3/)
+  assert.deepEqual(await restack(runGit, f.repo), { kind: 'done', moved: ['PROJ-1_2', 'PROJ-1_3'] })
+  assert.ok(isAncestor('PROJ-1_2', 'PROJ-1_3'))
 })
 
 test('a conflict aborts, leaves the repo clean and on the starting branch', async () => {

@@ -3,6 +3,7 @@
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { claudeFolder, giveUp, inClaudeFolder, terminalOf, tidy, type Terminal } from './aside'
 import { checkBitbucket, readBitbucketAuth, type BitbucketAuth } from './bitbucket'
 import { findClaude } from './claude'
 import { prHost } from './hosts'
@@ -18,12 +19,14 @@ import {
   fetchOrigin,
   foldMerge,
   keepMerge,
+  makeLocal,
   push,
   restack,
   takeOrigin,
   undoMerge,
   updateFromDefault,
   type FixResult,
+  type HandedOver,
   type ProgressEvent,
   type PushResult,
   type RebaseStep,
@@ -78,6 +81,7 @@ async function focusedStack(orca: OrcaWorkerApi): Promise<StackView> {
   if (!('path' in folder)) return folder
   const stack = await discoverStack(runGit, folder.path)
   if (stack.kind !== 'stack') return stack
+  void tidyUp(orca, folder.path)
   const home = await stackHome(orca, stack.key)
   const where = 'refused' in home ? { repo: basename(folder.path), repos: [basename(folder.path)] } : { repo: home.repo, repos: home.repos }
   return { ...stack, ...where, ticketUrl: await stackTicket(orca, stack.key), authors: (await stackAuthors(orca, stack.key, folder.path)).authors }
@@ -88,9 +92,10 @@ async function focusedStack(orca: OrcaWorkerApi): Promise<StackView> {
  * worktree" match where it acts; with none checked out, in the stack's home with `current` null.
  */
 async function keyedStack(orca: OrcaWorkerApi, key: string, repo?: string): Promise<StackView> {
-  const place = await stackWorktree(orca, key, repo)
-  const home = 'refused' in place ? await stackHome(orca, key, repo) : place
+  const home = await workPlace(orca, key, repo)
   if ('refused' in home) return { kind: 'gone', key }
+  // Nothing waits for it.
+  void tidyUp(orca, home.path)
   // git.mark is then asked for it under the web panel's name for an opened stack.
   folders.set(`stack:${key}${repo ? ` ${repo}` : ''}`, home.path)
   const stack = await discoverStack(runGit, home.path, key)
@@ -468,9 +473,8 @@ async function stackHome(orca: OrcaWorkerApi, key: string, name?: string): Promi
 }
 
 /**
- * Where Restack, Update and the fixes run: a worktree of the stack's repo with one of its branches
- * checked out, the stack's home first. They check branches out, and git won't check out a branch that
- * another worktree has.
+ * A worktree of the stack's repo with one of its branches checked out, the stack's home first. Git won't
+ * check out a branch that another worktree has.
  */
 async function stackWorktree(orca: OrcaWorkerApi, key: string, repo?: string): Promise<Home | Refusal> {
   const home = await stackHome(orca, key, repo)
@@ -483,6 +487,41 @@ async function stackWorktree(orca: OrcaWorkerApi, key: string, repo?: string): P
   const path = onKey.find((p) => p === homePath) ?? onKey[0]
   if (!path) return { refused: `No worktree has a ${key} branch checked out; check one out in a workspace first.` }
   return { ...home, path, id: path === homePath && home.id ? home.id : await workspaceAt(orca, path) }
+}
+
+/** Where Restack, Update and the fixes run: with none of its branches checked out, in the stack's home, where they check none out either. */
+async function workPlace(orca: OrcaWorkerApi, key: string, repo?: string): Promise<Home | Refusal> {
+  const place = await stackWorktree(orca, key, repo)
+  return 'refused' in place ? stackHome(orca, key, repo) : place
+}
+
+/** Whether a terminal is still there. One in a workspace that's gone isn't. */
+async function isTerminalOpen(orca: OrcaWorkerApi, { workspaceId, terminalId }: Terminal): Promise<boolean> {
+  try {
+    const { terminals, truncated } = await orca.host.call('terminal.list', { workspaceId })
+    return truncated || terminals.some((t) => t.id === terminalId)
+  } catch {
+    const { workspaces, truncated } = await orca.host.call('workspace.list')
+    return truncated || workspaces.some((w) => w.id === workspaceId)
+  }
+}
+
+/** Removes the folders of its own (aside.ts) that a repo's stacks don't need any more. It never stops what it's done before. */
+async function tidyUp(orca: OrcaWorkerApi, path: string, closed?: string): Promise<void> {
+  try {
+    await tidy(runGit, path, async (terminal) => terminal.terminalId !== closed && isTerminalOpen(orca, terminal))
+  } catch (error) {
+    orca.log(`tidy ${path}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+/** A workspace of the repo for a terminal: the stack's home, or else any. */
+async function terminalPlace(orca: OrcaWorkerApi, home: Place): Promise<string | null> {
+  if (home.id) return home.id
+  const repo = await repoId(home.path)
+  const { workspaces } = await orca.host.call('workspace.list')
+  for (const w of workspaces) if ((w.hostId === 'local' || w.hostId === null) && existsSync(w.path) && (await repoId(w.path)) === repo) return w.id
+  return null
 }
 
 /** Why a repo's PRs couldn't be read, as one sentence. */
@@ -736,19 +775,21 @@ async function forgetCopy(orca: OrcaWorkerApi, path: string, key: string, branch
   return result
 }
 
-/** The prompt Claude Code gets: the exact rebases to redo, and the rules it works within. */
+/** The prompt Claude Code gets: the exact rebases to redo, and the rules it works within. With no `current`, it's in a folder of its own. */
 export function resolvePrompt(redo: Extract<RestackResult, { kind: 'conflict' }>['redo']): string {
+  const isAside = redo.current === null
   const command = (s: RebaseStep) =>
     s.upstream ? `git rebase --onto ${s.onto} ${s.upstream} ${s.branch}` : `git rebase ${s.onto} ${s.branch}`
   return [
     `A stacked-branch rebase in this repository stopped on a conflict, and the stacked-prs plugin aborted it, so the repo is clean.`,
+    ...(isAside ? [`You're in a temporary worktree of it, made for this. Stay in it: other folders of the repo are someone's work.`] : []),
     `Stack, bottom to top: ${redo.branches.join(' → ')}. Each must end up on the one below.`,
     ``,
     `Redo these rebases in order, resolving conflicts as you go. Each moves only that branch's own commits:`,
     ...redo.steps.map((s, i) => `${i + 1}. ${command(s)}`),
     ``,
     `For each conflict, keep the intent of both sides, then git add the files and git rebase --continue before the next step.`,
-    `When all of them finish, git checkout ${redo.current}, and show git log --oneline --graph for ${redo.branches.join(' ')} so I can see each branch sits on the one below.`,
+    `When all of them finish, git checkout ${isAside ? '--detach' : redo.current}, and show git log --oneline --graph for ${redo.branches.join(' ')} so I can see each branch sits on the one below.`,
     ``,
     `Rules: never push, never force anything, and don't touch branches outside this stack. If a conflict's right resolution isn't clear, stop and ask me instead of guessing. If you need to give up, run git rebase --abort.`
   ].join('\n')
@@ -765,18 +806,35 @@ export function shellQuote(text: string): string {
  * and gave up on Claude Code 2.1.332 (`agent_launch_terminal_not_running_agent`), leaving it idle.
  */
 async function handToAgent(orca: OrcaWorkerApi, place: Place, result: Extract<RestackResult, { kind: 'conflict' }>, claude: string): Promise<RestackResult> {
-  if (!place.id) return { ...result, agentError: `No Orca workspace at ${place.path} to start Claude Code in.` }
-  try {
+  const isAside = result.redo.current === null
+  const workspaceId = isAside ? await terminalPlace(orca, place) : place.id
+  if (!workspaceId) return { ...result, agentError: `No Orca workspace at ${place.path} to start Claude Code in.` }
+  const { branches } = result.redo
+  const start = async (folder?: string) => {
     const { terminalId } = await orca.host.call('terminal.create', {
-      workspaceId: place.id,
+      workspaceId,
       title: 'Claude Code: resolve stack',
-      command: `${shellQuote(claude)} ${shellQuote(resolvePrompt(result.redo))}`
+      command: `${folder ? `cd ${shellQuote(folder)} && ` : ''}${shellQuote(claude)} ${shellQuote(resolvePrompt(result.redo))}`
     })
-    for (const branch of result.redo.branches) orca.panels.post('stack.progress', { branch, phase: 'resolving' })
-    return { ...result, agent: { terminalId, branches: result.redo.branches, workspaceId: place.id } }
+    return { terminalId, workspaceId }
+  }
+  try {
+    const agent: HandedOver = isAside ? await startAside(place.path, branches, start) : { ...(await start()), branches }
+    for (const branch of branches) orca.panels.post('stack.progress', { branch, phase: 'resolving' })
+    return { ...result, agent }
   } catch (error) {
     return { ...result, agentError: error instanceof Error ? error.message : String(error) }
   }
+}
+
+/** Starts Claude Code in a folder of its own, with a local copy of every branch its rebases name. */
+async function startAside(repo: string, branches: string[], start: (folder: string) => Promise<Terminal>): Promise<HandedOver> {
+  const { key } = parseStackBranch(branches[0])!
+  const stack = await discoverStack(runGit, repo, key)
+  if (stack.kind === 'stack') await makeLocal(runGit, repo, stack.entries.filter((e) => !e.inDefault))
+  let terminal: Terminal | undefined
+  const folder = await inClaudeFolder(runGit, repo, key, `refs/heads/${branches[0]}`, async (at) => (terminal = await start(at)))
+  return { ...terminal!, branches, folder }
 }
 
 /** Orca's state for the agent in a terminal: what the panel missed while another workspace was focused. */
@@ -809,14 +867,28 @@ async function withClaude(orca: OrcaWorkerApi, place: Place, result: RestackResu
   return mode === 'auto' ? handToAgent(orca, place, result, claude) : { ...result, claude: 'available' }
 }
 
+/** Why nothing else can run while Claude Code's folder for the stack is there, or null. */
+async function leftBehind(orca: OrcaWorkerApi, path: string, key: string): Promise<Extract<RestackResult, { kind: 'refused' }> | null> {
+  await tidyUp(orca, path)
+  const folder = await claudeFolder(runGit, path, key)
+  if (!folder) return null
+  const terminal = await terminalOf(runGit, folder)
+  if (terminal && (await isTerminalOpen(orca, terminal))) {
+    return { kind: 'refused', reason: 'claude-there', detail: `Claude Code still has ${key} in its terminal. Close that first.` }
+  }
+  return { kind: 'refused', reason: 'left-halfway', detail: `Claude Code left ${key} halfway, in ${folder}.` }
+}
+
 /**
- * Runs Restack or Update in a worktree with one of the stack's branches checked out. The PRs let
+ * Runs Restack or Update where one of the stack's branches is checked out, or else aside. The PRs let
  * Restack tell a branch that skips another repo's number from one whose parent is gone, and Update
  * spot a squash-merged parent.
  */
 async function rebaseStack(orca: OrcaWorkerApi, key: string, repo: string | undefined, name: string, rebase: Rebase, mode?: ConflictMode): Promise<RestackResult> {
-  const place = await stackWorktree(orca, key, repo)
+  const place = await workPlace(orca, key, repo)
   if ('refused' in place) return { kind: 'refused', reason: 'no-stack', detail: place.refused }
+  const left = await leftBehind(orca, place.path, key)
+  if (left) return left
   try {
     const rebased = await rebase(place, await repoPrs(orca, place.path, key))
     const result = await withClaude(orca, place, rebased, mode ?? (await conflictMode(orca)))
@@ -831,10 +903,10 @@ async function rebaseStack(orca: OrcaWorkerApi, key: string, repo: string | unde
 const progress = (orca: OrcaWorkerApi) => (event: ProgressEvent) => orca.panels.post('stack.progress', event)
 
 const restackStack = (orca: OrcaWorkerApi, key: string, repo?: string, mode?: ConflictMode) =>
-  rebaseStack(orca, key, repo, 'restack', (place, prs) => restack(runGit, place.path, progress(orca), prs), mode)
+  rebaseStack(orca, key, repo, 'restack', (place, prs) => restack(runGit, place.path, progress(orca), prs, key), mode)
 
 const updateStack = (orca: OrcaWorkerApi, key: string, repo?: string, mode?: ConflictMode) =>
-  rebaseStack(orca, key, repo, 'update', (place, prs) => updateFromDefault(runGit, place.path, prs, progress(orca)), mode)
+  rebaseStack(orca, key, repo, 'update', (place, prs) => updateFromDefault(runGit, place.path, prs, progress(orca), key), mode)
 
 async function fetchStack(orca: OrcaWorkerApi, key?: string, repo?: string): Promise<{ ok: true } | { ok: false; message: string }> {
   // No key yet: the first look at a workspace fetches before its stack is read. No folder, nothing to fetch.
@@ -874,8 +946,10 @@ const FIXES: Record<Fix, (git: typeof runGit, repo: string, branch: string, prs:
 
 async function fixStack(orca: OrcaWorkerApi, key: string, repo: string | undefined, branch: string, fix: Fix): Promise<FixResult> {
   if (parseStackBranch(branch)?.key !== key) return { ok: false, message: `${branch} isn't part of ${key}.` }
-  const place = await stackWorktree(orca, key, repo)
+  const place = await workPlace(orca, key, repo)
   if ('refused' in place) return { ok: false, message: place.refused }
+  const left = await leftBehind(orca, place.path, key)
+  if (left) return { ok: false, message: left.detail }
   try {
     // Fold acts on a PR's state, so it gets the PRs fresh from the host, not the panel's.
     const prs = fix === 'fold-merge' ? await repoPrs(orca, place.path, key) : null
@@ -945,14 +1019,21 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('stack.fetch', (input) => fetchStack(orca, input?.key, input?.repo))
   orca.panels.handle('pr.retarget', ({ key, repo, branch }) => retargetBranch(orca, key, repo, branch))
   orca.panels.handle('agent.focus', ({ terminalId }) => orca.host.call('terminal.focus', { terminalId }))
-  orca.panels.handle('agent.close', async ({ terminalId }) => {
-    try {
-      await orca.host.call('terminal.close', { terminalId })
-      return { closed: true }
-    } catch {
-      // Already closed by hand: nothing left to clean up.
-      return { closed: false }
-    }
+  orca.panels.handle('agent.close', async ({ terminalId, key, repo }) => {
+    // Already closed by hand is fine too.
+    const closed = await orca.host.call('terminal.close', { terminalId }).then(() => true, () => false)
+    const home = key ? await stackHome(orca, key, repo) : null
+    if (home && 'path' in home) await tidyUp(orca, home.path, terminalId)
+    return { closed }
+  })
+  orca.panels.handle('agent.giveUp', async ({ key, repo }) => {
+    const home = await stackHome(orca, key, repo)
+    if ('refused' in home) return { message: home.refused }
+    const left = await leftBehind(orca, home.path, key)
+    if (left?.reason === 'claude-there') return { message: left.detail }
+    await giveUp(runGit, home.path, key)
+    orca.log(`gave up what Claude Code left of ${key} in ${home.path}`)
+    return { message: null }
   })
   orca.panels.handle('agent.alive', async ({ key, repo, terminalId, workspaceId }) => {
     const place = workspaceId ? { id: workspaceId } : await stackWorktree(orca, key, repo)
@@ -970,7 +1051,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { ok: true as const }
   })
   orca.panels.handle('repo.clean', async ({ key, repo }) => {
-    const place = await stackWorktree(orca, key, repo)
+    const home = await stackHome(orca, key, repo)
+    const aside = 'refused' in home ? null : await claudeFolder(runGit, home.path, key)
+    const place = aside ? { path: aside } : await stackWorktree(orca, key, repo)
     // No folder to look at: never call it clean.
     if ('refused' in place) return { clean: false }
     return { clean: (await checkWorkingTree(runGit, place.path)) === null }
