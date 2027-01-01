@@ -85,9 +85,11 @@ async function filesUnlike(git: Git, path: string, commit: string, list: (args: 
   return unlike
 }
 
-/** Whether all that happened in a workspace since it went to `to` is that you committed: a checkout of yours isn't ours to follow. */
-export async function hasCommittedOn(git: Git, path: string, to: string): Promise<boolean> {
+/** The newest commit you made in a workspace since it went to `to`. Null without one, or after a checkout of yours: that isn't ours to follow. */
+export async function commitSince(git: Git, path: string, to: string): Promise<string | null> {
   const { stdout } = await git(path, ['log', '-g', '-n', '50', '--format=%H %gs', 'HEAD'])
-  const before = stdout.split('\n').find((line) => !/^\w+ (commit|cherry-pick|revert)/.test(line))
-  return !!before?.startsWith(to)
+  // Putting HEAD on a branch leaves a line that says nothing.
+  const lines = stdout.split('\n').filter((line) => /^\w+ \S/.test(line))
+  const before = lines.find((line) => !/^\w+ (commit|cherry-pick|revert)/.test(line))
+  return before?.startsWith(to) && before !== lines[0] ? lines[0].split(' ')[0] : null
 }
